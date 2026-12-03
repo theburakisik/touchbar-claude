@@ -2,12 +2,13 @@
 
 A Claude Code mod that adds a narrow strip above the prompt: the conversation's job, then one row per
 agent (the main agent and each sub-agent) with its role, model and what it is doing right now. Each agent
-has its own colour, and turns yellow while it waits for your permission.
+has its own colour. A row says "awaiting approval" in yellow only while Claude Code has a permission prompt
+open for that agent; an agent that only waits for its own background work says "waiting", in grey.
 
 It does not need a Touch Bar or the touchbar-claude app. **It is the part of this project that works on any
 Mac.**
 
-![The main agent alone, with the small 5-hour limit dial at the right end](../../docs/images/strip-main.png)
+![The main agent alone, with the short 5-hour limit bar at the right end](../../docs/images/strip-main.png)
 
 From five sub-agents on (or when the rows do not fit) the strip turns compact: one row of small Clawds,
 and the sub-agents' jobs on one line.
@@ -19,9 +20,9 @@ and the sub-agents' jobs on one line.
 | Claude desktop app | An animated pixel Clawd per agent, plus the text rows | Verified |
 | Claude Code in a terminal | The text rows (the animated Clawd is drawn with an SVG, which only the desktop app shows) | Verified |
 | Claude Code in a terminal | A coloured text glyph in place of the Clawd | Added, not yet verified in a real terminal |
-| Both | A wordless 5-hour limit visual at the right end of the main agent's title row: a small dial in the desktop app (wedge = time left until reset, grey, amber from 70% used, red from 90%), one pie glyph in the terminal; hidden when there are no figures | Added, not yet verified in the real apps |
+| Both | A wordless 5-hour limit visual at the right end of the main agent's title row: a short bar in the desktop app (its length = time left until the reset, shrinking from the right over a faint full-length track; grey, amber from 70% used, red from 90%), one pie glyph in the terminal; hidden when there are no figures | Added, not yet verified in the real apps |
 
-![The 5-hour limit dial in four states](../../docs/images/strip-limit-visual.png)
+![The 5-hour limit bar in four states](../../docs/images/strip-limit-visual.png)
 
 Unofficial: not affiliated with or endorsed by Anthropic. Clawd is Anthropic's mascot; the pixel art here
 is a fan rendering.

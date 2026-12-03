@@ -79,7 +79,7 @@ test('desktop strip: a Clawd per agent, labelled lines with the new hierarchy', 
   await $.session.start({ cwd: '/w', surface: 'desktop', isInteractive: true })
   await $.turn.start({ text: 'a', turnId: 't1' })
   await $.turn.start({ text: 'b', turnId: 't2' })
-  // Two timers, set once: agents every 2 s and the 5-hour dial once a minute.
+  // Two timers, set once: agents every 2 s and the 5-hour bar once a minute.
   expect(timers()).toBe(2)
 
   const strip = await $.ui.mount(STRIP('desktop'))
@@ -105,15 +105,15 @@ test('desktop strip: a Clawd per agent, labelled lines with the new hierarchy', 
   expect(all).toContain('Haiku 4.5')
   expect(all).toContain('parent: Write tests')
   expect(all).toContain('parent: this chat')
-  // The main role takes the theme's Claude colour, never a hard-coded grey; no 5-hour figures, no dial.
+  // The main role takes the theme's Claude colour, never a hard-coded grey; no 5-hour figures, no bar.
   const lead = await strip.find({ type: 'Text', text: /^Orchestrator$/ })
   expect(lead?.props.color).toBe('claude')
   expect(all).not.toContain('%')
-  expect(icons.some(i => String(i.props.source).includes('viewBox="0 0 16 16"'))).toBe(false)
+  expect(icons.some(i => String(i.props.source).includes('viewBox="0 0 36 6"'))).toBe(false)
   await strip.unmount()
 })
 
-test('desktop strip: a wordless dial at the right of the main title, gone without figures or once the window ends', async ($, on) => {
+test('desktop strip: a wordless bar at the right of the main title, gone without figures or once the window ends', async ($, on) => {
   let used = 42
   let resetsAt: string | undefined = new Date(NOW + (2 * 60 + 13) * 60_000).toISOString()
   engine(on, [agent('a', 'write tests')], () => resetsAt, () => used)
@@ -125,15 +125,15 @@ test('desktop strip: a wordless dial at the right of the main title, gone withou
   }
   type Mounted = { findAll: (q: { type: 'Svg' }) => Promise<{ props: Record<string, unknown> }[]> }
   const svgs = async (ui: Mounted) => (await ui.findAll({ type: 'Svg' })).map(i => ({ source: String(i.props.source), props: i.props }))
-  const gaugeOf = async (ui: Mounted) => (await svgs(ui)).find(s => s.source.includes('viewBox="0 0 16 16"'))
+  const gaugeOf = async (ui: Mounted) => (await svgs(ui)).find(s => s.source.includes('viewBox="0 0 36 6"'))
   const clawdsOf = async (ui: Mounted) => (await svgs(ui)).filter(s => s.source.includes('viewBox="0 0 44 30"')).map(s => s.source)
   await $.session.start({ cwd: '/w', surface: 'desktop', isInteractive: true })
 
   const strip = await $.ui.mount(STRIP('desktop', 4, 120))
   const shown = await gaugeOf(strip)
-  // A dial, no words: 12 px, smaller than the title line; calm grey at 42% used.
+  // A bar, no words: 36x6 px, lower than the title line; calm grey at 42% used.
   expect(shown).toBeDefined()
-  expect([shown?.props.width, shown?.props.height]).toEqual([12, 12])
+  expect([shown?.props.width, shown?.props.height]).toEqual([36, 6])
   expect(shown?.source).toContain('#8F8A83')
   expect(shown?.source).not.toMatch(/<text|[0-9]+%|limit/)
   expect(String(shown?.props.alt)).toContain('5-hour limit')
@@ -141,7 +141,7 @@ test('desktop strip: a wordless dial at the right of the main title, gone withou
   expect(all).not.toContain('5h limit')
   expect(all).not.toContain('resets')
   expect(all).not.toMatch(/2h 13m|%/)
-  // The title gives way first; the dial never shrinks.
+  // The title gives way first; the bar never shrinks.
   expect((await strip.find({ type: 'Text', text: /^Refactor auth module$/ }))?.props.maxLines).toBe(1)
   const boxes = await strip.findAll({ type: 'Box' })
   expect(boxes.find(b => b.text === 'Refactor auth module' && b.props.flexShrink !== undefined)?.props).toEqual({
@@ -161,7 +161,7 @@ test('desktop strip: a wordless dial at the right of the main title, gone withou
   expect(String((await gaugeOf(strip))?.props.alt)).toContain('nearly used up')
   expect(await clawdsOf(strip)).toEqual(before)
 
-  // The figures go, the dial goes; nothing stands in its place.
+  // The figures go, the bar goes; nothing stands in its place.
   await measure(undefined, 42)
   expect(await gaugeOf(strip)).toBeUndefined()
   expect(await clawdsOf(strip)).toEqual(before)
@@ -197,11 +197,49 @@ test('terminal strip: coloured dots instead of pictures, one row per sub-agent, 
   expect(glyph?.props.color).toBe('inactive')
   const all = (await texts(strip)).join('\n')
   expect(all).not.toMatch(/5h limit|resets|2h 13m|%/)
-  expect(all).toContain('awaiting approval')
+  // `waiting` is no permission ask: a quiet "waiting", never the word approval.
+  expect(all).not.toContain('approval')
   // Top-level sub-agents skip "parent: this chat" on the terminal: the indent says it.
   expect(all).not.toContain('parent: this chat')
-  const warn = await strip.find({ type: 'Text', text: /^awaiting approval$/ })
-  expect(warn?.props.color).toBe('warning')
+  expect((await strip.find({ type: 'Text', text: /^waiting$/ }))?.props.color).toBe('inactive')
+  await strip.unmount()
+})
+
+test('an agent waiting on its own background work asks nothing; a real permission prompt shows "awaiting approval"', async ($, on) => {
+  // Each Text that carries the text, by colour; filled once the strip is mounted.
+  let colours: (text: RegExp) => Promise<unknown[]> = async () => []
+  let during: unknown[] = []
+  let other: unknown[] = []
+  // b ended its turn and waits for its own background render: the engine says `waiting`.
+  engine(on, [agent('a', 'write tests'), agent('b', 'render the video', undefined, 'waiting')])
+  // The engine asks the person about a's command; the strip is read while the prompt is open, then it is allowed.
+  on('tool.check', { tool: 'Bash' }, () => ({ decision: 'ask' as const }))
+  on('classic.PermissionRequest', async (_, e) => {
+    expect(e.agent_id).toBe('a')
+    during = await colours(/^awaiting approval$/)
+    other = await colours(/^Sub-agent · Haiku 4\.5 · parent: this chat · waiting$/)
+    return { decision: { behavior: 'allow' as const } }
+  })
+  on('tool.run', () => ({ result: 'ok' }))
+  await $.session.start({ cwd: '/w', surface: 'desktop', isInteractive: true })
+  const strip = await $.ui.mount(STRIP('desktop', 4, 120))
+  colours = async text => (await strip.findAll({ type: 'Text', text })).map(t => t.props.color)
+
+  // 1. Background work: a quiet "waiting", no yellow, no "approval"; its Clawd grey and still.
+  expect(await colours(/^Sub-agent · Haiku 4\.5 · parent: this chat · waiting$/)).toHaveLength(1)
+  expect(await colours(/^waiting$/)).toEqual(['inactive'])
+  expect((await texts(strip)).join('\n')).not.toContain('approval')
+  const still = String((await strip.findAll({ type: 'Svg' }))[2]?.props.source)
+  expect(still).not.toContain('<animate')
+  expect(still).toContain('fill="#8F8A83"')
+
+  // 2. A real permission prompt: while it is open a's row says "awaiting approval" in yellow, b's does not;
+  // once it is answered the label goes.
+  await ($.tool.call as unknown as (input: object) => Promise<unknown>)({ tool: 'Bash', command: 'ls', agentId: 'a' })
+  expect(during).toEqual(['warning'])
+  expect(other).toHaveLength(1)
+  expect((await texts(strip)).join('\n')).not.toContain('approval')
+  expect(await colours(/^Sub-agent · Haiku 4\.5 · parent: this chat · running a command$/)).toHaveLength(1)
   await strip.unmount()
 })
 
@@ -218,7 +256,7 @@ test('terminal strip folds five sub-agents into one row of dots', async ($, on) 
   await strip.unmount()
 })
 
-test('the dial shows only true figures, only before the window ends, and steps only when its drawing would', () => {
+test('the bar shows only true figures, only before the window ends, and steps only when its drawing would', () => {
   const at = (minutes: number) => new Date(NOW + minutes * 60_000).toISOString()
   const w = (minutes: number, percentUsed = 42) => fiveHour([{ kind: 'five_hour', percentUsed, resetsAt: at(minutes) }], NOW)
   expect(w(150)).toEqual({ left: 0.5, used: 42 })
@@ -226,7 +264,7 @@ test('the dial shows only true figures, only before the window ends, and steps o
   expect(fiveHour([{ kind: 'five_hour', percentUsed: 7 }], NOW)).toBeUndefined()
   expect(fiveHour([{ kind: 'seven_day', percentUsed: 7, resetsAt: at(60) }], NOW)).toBeUndefined()
   expect(gauge(undefined, DIAL_STEPS)).toBe('')
-  // Ten-minute steps on the dial: a minute that stays inside a step changes nothing, so nothing redraws.
+  // Ten-minute steps on the bar: a minute that stays inside a step changes nothing, so nothing redraws.
   expect(gauge(w(133), DIAL_STEPS)).toBe('14|calm')
   expect(gauge(w(131), DIAL_STEPS)).toBe('14|calm')
   expect(gauge(w(129), DIAL_STEPS)).toBe('13|calm')
@@ -237,9 +275,11 @@ test('the dial shows only true figures, only before the window ends, and steps o
   // Thresholds: calm, amber from 70%, red from 90%.
   expect([0, 69.9, 70, 89.9, 90, 100].map(tone)).toEqual(['calm', 'calm', 'warning', 'warning', 'error', 'error'])
   expect(gauge(w(60, 72), PIES.length)).toBe('1|warning')
-  // Full: a whole disc; otherwise a wedge that ends at twelve o'clock.
-  expect(dialSource('30|calm')).toContain('<circle cx="8" cy="8" r="4.4"/>')
-  expect(dialSource('15|calm')).toContain('<path d="M8 8L8 12.4A4.4 4.4 0 0 1 8 3.6Z"/>')
+  // The faint track is always full length; the solid bar is the time left, never shorter than a dot.
+  expect(dialSource('30|calm')).toContain('<rect width="36" height="6" rx="3" fill="#8F8A83" fill-opacity="0.3"/>')
+  expect(dialSource('30|calm')).toContain('<rect width="36" height="6" rx="3" fill="#8F8A83"/>')
+  expect(dialSource('15|calm')).toContain('<rect width="18" height="6" rx="3" fill="#8F8A83"/>')
+  expect(dialSource('1|calm')).toContain('<rect width="6" height="6" rx="3" fill="#8F8A83"/>')
   expect(dialSource('5|error')).toContain('fill="#D4553F"')
   expect(sentence('write tests')).toBe('Write tests')
 })
@@ -258,7 +298,7 @@ test('a colour stays with its agent for life, a finished agent frees its colour'
   for (const f of fills) expect(['#D77757', '#F2C230', '#8F8A83']).not.toContain(f)
 })
 
-// The Clawd's drawing is the same as before the 5-hour dial came: same markup, character for character.
+// The Clawd's drawing is the same as before the 5-hour bar came: same markup, character for character.
 const hash = (s: string) => {
   let x = 5381
   for (let i = 0; i < s.length; i++) x = ((x * 33) ^ s.charCodeAt(i)) >>> 0

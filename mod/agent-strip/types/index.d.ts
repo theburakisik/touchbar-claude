@@ -20,6 +20,7 @@ declare module 'claude-code' {
       paint: Paint
       dial: string
       pie: string
+      asking: Record<string, string>
     }
   }
 }

@@ -14,6 +14,8 @@ const paint = atom({ plugin: 'agent-strip', key: 'paint' } as const, { slots: {}
 // when its own drawing would, so a surface redraws for nothing else; '' when there is nothing true to show.
 const dial = atom({ plugin: 'agent-strip', key: 'dial' } as const, '')
 const pie = atom({ plugin: 'agent-strip', key: 'pie' } as const, '')
+// The permission prompts the engine has put to the person: the loop ('main' or the agent's id) and the tool.
+const asking = atom({ plugin: 'agent-strip', key: 'asking' } as const, {})
 
 const CORAL = '#D77757'
 const CORAL_CHEEK = '#F2A08C'
@@ -323,7 +325,10 @@ export const phaseOf = (now: number, since: number, slot: number) =>
   ((((now - since) / 1000 + slot * 2.7) % PERIOD) + PERIOD) % PERIOD
 
 const OPEN = ['pending', 'running', 'waiting', 'idle']
-const WAITING: Record<string, string> = { pending: 'pending', waiting: 'awaiting approval', idle: 'idle' }
+// `waiting` is no permission ask: the agent waits on its own background work, on a plan's approval (a
+// teammate's, which its lead gives) or on its sub-agent. "awaiting approval" shows only while the engine has a
+// permission prompt open for it (`asking`).
+const WAITING: Record<string, string> = { pending: 'pending', waiting: 'waiting', idle: 'idle' }
 
 // What the agent is doing right now, from its tool call.
 const ACTIONS: [RegExp, string][] = [
@@ -390,7 +395,7 @@ export const fiveHour = (limits: readonly SessionRateLimit[], now: number) => {
 export type Tone = 'calm' | 'warning' | 'error'
 export const tone = (used: number): Tone => (used >= 90 ? 'error' : used >= 70 ? 'warning' : 'calm')
 
-// The dial moves in 10-minute steps; the terminal's glyph in quarters. Rounded up: a window still running
+// The bar moves in 10-minute steps; the terminal's glyph in quarters. Rounded up: a window still running
 // never shows empty.
 export const DIAL_STEPS = 30
 export const PIES = ['◔', '◑', '◕', '●']
@@ -400,27 +405,22 @@ export const gauge = (w: ReturnType<typeof fiveHour>, steps: number) =>
 // Mid tones that keep 3:1 against both the light and the dark band.
 export const DIAL_COLOURS: Record<Tone, string> = { calm: GREY, warning: '#BD7D10', error: '#D4553F' }
 
-// A small dial: a thin outline and, inside it, a solid wedge for the time left until the reset. The wedge
-// ends at twelve o'clock and shrinks clockwise as the window runs out, as the terminal's ◔ ◑ ◕ ● do.
-// No digits, no words.
+// A short level bar (px): the 12 px dial could not be read on the real band; a bar's length reads at a glance.
+export const BAR = { width: 36, height: 6 }
+
+// A faint track for the whole window and, over it, a solid bar for the time left until the reset: it shortens
+// from the right as the window runs out, and never gets shorter than a dot. No digits, no words.
 export const dialSource = (state: string) => {
   const [step, t] = state.split('|')
   const left = Math.min(1, Number(step) / DIAL_STEPS)
   const paint = DIAL_COLOURS[(t as Tone) in DIAL_COLOURS ? (t as Tone) : 'calm']
-  const r = 4.4
-  const at = (1 - left) * 2 * Math.PI
-  const x = +(8 + r * Math.sin(at)).toFixed(3)
-  const y = +(8 - r * Math.cos(at)).toFixed(3)
-  const top = +(8 - r).toFixed(3)
-  const wedge =
-    left >= 1
-      ? `<circle cx="8" cy="8" r="${r}"/>`
-      : `<path d="M8 8L${x} ${y}A${r} ${r} 0 ${left > 0.5 ? 1 : 0} 1 8 ${top}Z"/>`
+  const { width: w, height: h } = BAR
+  const fill = +Math.max(h, w * left).toFixed(2)
 
   return (
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16">` +
-    `<circle cx="8" cy="8" r="7" fill="none" stroke="${paint}" stroke-width="1.5"/>` +
-    `<g fill="${paint}">${wedge}</g></svg>`
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}">` +
+    `<rect width="${w}" height="${h}" rx="${h / 2}" fill="${paint}" fill-opacity="0.3"/>` +
+    `<rect width="${fill}" height="${h}" rx="${h / 2}" fill="${paint}"/></svg>`
   )
 }
 
@@ -449,7 +449,7 @@ async function loadLimit($: EngineInterface) {
     if (nextDial !== (await read($, dial))) await update($, dial, () => nextDial)
     if (nextPie !== (await read($, pie))) await update($, pie, () => nextPie)
   } catch {
-    // No figures, no dial.
+    // No figures, no bar.
   }
 }
 
@@ -480,6 +480,14 @@ async function loadAgents($: EngineInterface) {
 // Surfaces that draw an Svg; the terminal gets a coloured dot in its place.
 const PICTURES = ['desktop', 'mobile', 'vscode']
 
+// A permission prompt closed: a call of the same tool started or ended (refused, cut), or the turn ended.
+async function settle($: EngineInterface, key: string, tool?: string) {
+  const all = await read($, asking)
+  if (!(key in all) || (tool !== undefined && all[key] !== tool)) return
+  const { [key]: _, ...rest } = all
+  await update($, asking, () => rest)
+}
+
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     const result = await next(e)
@@ -494,6 +502,25 @@ export const register: Register = on => {
     const key = e.agentId ?? 'main'
     const what = describe(e.tool, e as unknown as Record<string, unknown>)
     await update($, doing, all => ({ ...all, [key]: what }))
+    const result = await next(e)
+    await settle($, key, e.tool)
+
+    return result
+  })
+
+  // The engine is about to open a permission prompt for this call. If a hook beneath decides, none opens.
+  on('classic.PermissionRequest', async ($, e, next) => {
+    const key = e.agent_id ?? 'main'
+    await update($, asking, all => ({ ...all, [key]: e.tool_name }))
+    const result = await next(e)
+    if (result.decision) await settle($, key)
+
+    return result
+  })
+
+  // Allowed: the call starts to run.
+  on('tool.run', async ($, e, next) => {
+    await settle($, e.agentId ?? 'main', e.tool)
 
     return next(e)
   })
@@ -507,7 +534,7 @@ export const register: Register = on => {
   })
 
   on('turn.start', async ($, e, next) => {
-    // The timers are set once, on the first turn: agents every 2 s, the 5-hour dial once a minute.
+    // The timers are set once, on the first turn: agents every 2 s, the 5-hour bar once a minute.
     if (!isTicking) {
       isTicking = true
       $.clock.every(2000, () => loadAgents($))
@@ -523,6 +550,7 @@ export const register: Register = on => {
 
   on('turn.complete', async ($, e, next) => {
     if (e.agentId === undefined) await update($, isMainBusy, () => false)
+    await settle($, e.agentId ?? 'main')
     await loadAgents($)
 
     return next(e)
@@ -594,7 +622,7 @@ export const register: Register = on => {
         {text}
       </Text>
     )
-    // The main agent's title row: the 5-hour window at its right end as a small dial (a glyph on the
+    // The main agent's title row: the 5-hour window at its right end as a short bar (a glyph on the
     // terminal), no words; when room runs short the title gives way first. Smaller than the line, so the
     // row keeps its height as it comes and goes. Each surface reads only its own value.
     const [step, shade] = (Svg ? await read($, dial) : await read($, pie)).split('|')
@@ -602,7 +630,7 @@ export const register: Register = on => {
     const t: Tone = shade === 'warning' || shade === 'error' ? shade : 'calm'
     const label = `5-hour limit: time left until reset${t === 'error' ? ', nearly used up' : t === 'warning' ? ', usage high' : ''}`
     const gaugeMark = !(level > 0) ? null : Svg ? (
-      <Svg source={dialSource(`${level}|${t}`)} alt={label} width={12} height={12} />
+      <Svg source={dialSource(`${level}|${t}`)} alt={label} width={BAR.width} height={BAR.height} />
     ) : (
       <Text color={t === 'calm' ? 'inactive' : t}>{PIES[Math.min(level, PIES.length) - 1]}</Text>
     )
@@ -614,10 +642,17 @@ export const register: Register = on => {
         {gaugeMark ? <Box flexShrink={0}>{gaugeMark}</Box> : null}
       </Box>
     )
-    const action = (status: string, what: string): Run =>
-      status === 'running'
-        ? { text: what }
-        : { text: WAITING[status] ?? status, tone: status === 'waiting' ? 'warn' : 'idle' }
+    // Yellow only while a permission prompt is open (a question by its own name); `waiting` is quiet, it asks
+    // nothing of the person.
+    const asks = await read($, asking)
+    const asked = (key: string): Run | undefined => {
+      const tool = asks[key]
+      if (tool === undefined) return undefined
+
+      return { text: /AskUserQuestion/.test(tool) ? describe(tool, {}) : 'awaiting approval', tone: 'warn' }
+    }
+    const action = (key: string, status: string, what: string): Run =>
+      asked(key) ?? (status === 'running' ? { text: what } : { text: WAITING[status] ?? status, tone: 'idle' })
 
     // Sub-agents sit one step in under the agent that opened them. `boss`: the orchestrator that opened it.
     type Line = { a: Agent; depth: number; boss: string; isLead: boolean }
@@ -634,14 +669,14 @@ export const register: Register = on => {
       { text: live.length > 0 ? 'Orchestrator' : 'Main agent', tone: 'lead' },
       ...(live.length > 0 ? [{ text: `${live.length} ${live.length === 1 ? 'agent' : 'agents'}` }] : []),
       { text: modelName(await $.session.model()) },
-      isMainActive ? { text: now.main ?? 'working' } : { text: 'idle', tone: 'idle' as const },
+      asked('main') ?? (isMainActive ? { text: now.main ?? 'working' } : { text: 'idle', tone: 'idle' as const }),
     ]
     const subRuns = ({ a, depth, boss, isLead }: Line, isShort: boolean): Run[] => [
       { text: isLead ? 'Orchestrator' : 'Sub-agent', tone: 'role' },
       { text: modelName(a.model) },
       // The terminal's indent already says a top-level sub-agent belongs to this chat.
       ...(isShort && depth === 1 ? [] : [{ text: `parent: ${boss}` }]),
-      action(a.status, now[a.id] ?? 'working'),
+      action(a.id, a.status, now[a.id] ?? 'working'),
     ]
     const summary = () => [
       <Text weight="medium">{`${lines.length} sub-agents, ${running} running`}</Text>,
@@ -692,7 +727,7 @@ export const register: Register = on => {
     }
 
     // A large icon with two small lines beside it: which job, who, and what it is doing right now. The main
-    // agent's text column runs to the end of the row, with the 5-hour dial at the right end of its title.
+    // agent's text column runs to the end of the row, with the 5-hour bar at the right end of its title.
     const row = (key: string, text: string, info: Run[], source: string, depth: number) => (
       <Box key={key} flexDirection="row" gap={1} paddingLeft={depth * 4} alignItems="center">
         <Svg source={source} alt={text} width={depth === 0 ? 52 : 42} />

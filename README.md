@@ -173,7 +173,7 @@ already open picks it up after `/reload-plugins`. Details: [mod/touchbar-usage](
 [mod/agent-strip](mod/agent-strip/README.md) shows the agents above the prompt as well. Install it the same
 way: `cp -R mod/agent-strip ~/.claude/skills/`.
 
-![agent-strip with the main agent alone and the small 5-hour limit dial](docs/images/strip-main.png)
+![agent-strip with the main agent alone and the short 5-hour limit bar](docs/images/strip-main.png)
 
 ### 8. Check
 
@@ -415,7 +415,7 @@ Then tell the human: new conversations load it; an open one needs `/reload-plugi
 - Claude desktop app: an animated pixel Clawd per agent plus the text rows (verified).
 - Claude Code in a terminal: the text rows (verified); a coloured text glyph in place of the Clawd was
   added but is **not yet verified** in a real terminal.
-- The wordless 5-hour limit dial (desktop) and pie glyph (terminal) at the right end of the main title row are added and **not yet verified** in the real apps.
+- The wordless 5-hour limit bar (desktop) and pie glyph (terminal) at the right end of the main title row are added and **not yet verified** in the real apps.
 
 **Step 2b: Touch Bar → install both.** Follow [Install](#install) steps 1 to 7 in order. Steps 4 and 5
 change `~/.claude/settings.json`: run the dry run, show its output, wait for approval, then `--write`:
