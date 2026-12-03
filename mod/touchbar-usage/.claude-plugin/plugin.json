@@ -1,0 +1,5 @@
+{
+  "name": "touchbar-usage",
+  "version": "0.1.0",
+  "description": "Writes model, effort, context and rate-limit usage for the TouchBarClaude app; no UI"
+}

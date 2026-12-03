@@ -1,0 +1,7 @@
+{
+  "name": "agent-strip",
+  "version": "0.1.0",
+  "description": "A strip above the prompt with an animated pixel Clawd for the main agent and each sub-agent: job, role, model and current action. Unofficial; not affiliated with Anthropic.",
+  "license": "MIT",
+  "types": "./types/index.d.ts"
+}

@@ -1,0 +1,298 @@
+import { expect, test } from 'claude-code/testing'
+import type { TestBody } from 'claude-code/testing'
+
+import { assign, clawd, colour, fiveHour, gauge, parts, PERIOD, PIES, DIAL_STEPS, dialSource, ROUTINE, sentence, tone } from './register'
+
+const STRIP = (surface: 'desktop' | 'terminal', maxRows = 4, bodyColumns = 80) =>
+  ({
+    plugin: 'agent-strip',
+    component: 'AbovePrompt',
+    surface,
+    props: {
+      hasSurvey: false,
+      isCollapsed: false,
+      isWorking: false,
+      maxRows,
+      bodyColumns,
+      scroll: { offset: 0, bodyRows: maxRows },
+      view: {},
+    },
+  }) as const
+
+const agent = (id: string, description: string, parentId?: string, status = 'running') =>
+  ({
+    id,
+    description,
+    type: 'general-purpose',
+    status,
+    model: 'claude-haiku-4-5-20251001',
+    parentId,
+    kind: 'local_agent' as const,
+    taskStatus: status,
+  }) as never
+
+const NOW = new Date(2026, 0, 15, 12).getTime()
+
+// The engine answers a fresh session: a title, a model, a 5-hour window, the given agents.
+// `resetsAt` may be a function, for a window that changes during the test; `used` the percent used.
+const engine = (
+  on: Parameters<TestBody>[1],
+  list: never[],
+  resetsAt?: string | (() => string | undefined),
+  used: () => number = () => 42,
+) => {
+  let timers = 0
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('turn.start', (_, e) => ({ turnId: e.turnId }))
+  on('clock.now', () => ({ value: NOW }))
+  on('clock.every', () => (timers++, { value: undefined }))
+  on('session.info', () => ({ value: { transcriptPath: '/t.jsonl' } as never }))
+  on('process.run', () => ({
+    value: {
+      exitCode: 0,
+      stdout: '{"type":"ai-title","aiTitle":"refactor auth module"}\n',
+      stderr: '',
+      isStdoutTruncated: false,
+      isStderrTruncated: false,
+    },
+  }))
+  on('session.model', () => ({ value: 'claude-sonnet-5-5' }))
+  const window = () => {
+    const at = typeof resetsAt === 'function' ? resetsAt() : resetsAt
+    return at ? [{ kind: 'five_hour' as const, percentUsed: used(), resetsAt: at }] : []
+  }
+  on('session.usage', () => ({
+    value: { startedAt: 0, context: { tokens: 0, window: 0 }, rateLimits: window() } as never,
+  }))
+  on('session.measure', (_, e) => ({ changed: e.changed }))
+  on('agent.list', () => ({ value: list }))
+
+  return () => timers
+}
+
+const texts = async (mounted: { findAll: (q: { type: 'Text' }) => Promise<{ text?: string }[]> }) =>
+  (await mounted.findAll({ type: 'Text' })).map(t => t.text ?? '')
+
+test('desktop strip: a Clawd per agent, labelled lines with the new hierarchy', async ($, on) => {
+  const timers = engine(on, [agent('a', 'write tests'), agent('b', 'review the diff', 'a')])
+
+  await $.session.start({ cwd: '/w', surface: 'desktop', isInteractive: true })
+  await $.turn.start({ text: 'a', turnId: 't1' })
+  await $.turn.start({ text: 'b', turnId: 't2' })
+  // Two timers, set once: agents every 2 s and the 5-hour dial once a minute.
+  expect(timers()).toBe(2)
+
+  const strip = await $.ui.mount(STRIP('desktop'))
+  const icons = await strip.findAll({ type: 'Svg' })
+  expect(icons.length).toBe(3)
+  // Main agent coral, each sub-agent its own colour (a sub-agent's sub-agent too); all animated, with cheeks.
+  const sources = icons.map(i => String(i.props.source))
+  expect(sources.map(s => /<rect fill="(#[0-9A-F]{6})"/.exec(s)?.[1])).toEqual(['#D77757', '#8E7CF0', '#26A69A'])
+  expect(sources.map(s => s.includes('<animate'))).toEqual([true, true, true])
+  expect(sources[0]).toContain('#F2A08C')
+  expect(sources[1]).toContain('#C4BAF7')
+  // No two agents take the same step at the same moment.
+  expect(/begin="([^"]+)"/.exec(sources[1]!)?.[1]).not.toBe(/begin="([^"]+)"/.exec(sources[2]!)?.[1])
+
+  const all = (await texts(strip)).join('\n')
+  // Sentence case for titles; role first, brand-cased model, parent, then the action as a clause.
+  expect(all).toContain('Refactor auth module')
+  expect(all).toContain('Write tests')
+  expect(all).toContain('Review the diff')
+  expect(all).toContain('Orchestrator · Haiku 4.5 · parent: this chat · working')
+  expect(all).toContain('Sub-agent · Haiku 4.5 · parent: Write tests · working')
+  expect(all).toContain('Sonnet 5.5')
+  expect(all).toContain('Haiku 4.5')
+  expect(all).toContain('parent: Write tests')
+  expect(all).toContain('parent: this chat')
+  // The main role takes the theme's Claude colour, never a hard-coded grey; no 5-hour figures, no dial.
+  const lead = await strip.find({ type: 'Text', text: /^Orchestrator$/ })
+  expect(lead?.props.color).toBe('claude')
+  expect(all).not.toContain('%')
+  expect(icons.some(i => String(i.props.source).includes('viewBox="0 0 16 16"'))).toBe(false)
+  await strip.unmount()
+})
+
+test('desktop strip: a wordless dial at the right of the main title, gone without figures or once the window ends', async ($, on) => {
+  let used = 42
+  let resetsAt: string | undefined = new Date(NOW + (2 * 60 + 13) * 60_000).toISOString()
+  engine(on, [agent('a', 'write tests')], () => resetsAt, () => used)
+  const measure = (at: string | undefined, percent = used) => {
+    resetsAt = at
+    used = percent
+    const rateLimits = at ? [{ kind: 'five_hour' as const, percentUsed: percent, resetsAt: at }] : []
+    return $.session.measure({ context: { tokens: 0, window: 0 } as never, rateLimits, changed: ['rateLimits'] })
+  }
+  type Mounted = { findAll: (q: { type: 'Svg' }) => Promise<{ props: Record<string, unknown> }[]> }
+  const svgs = async (ui: Mounted) => (await ui.findAll({ type: 'Svg' })).map(i => ({ source: String(i.props.source), props: i.props }))
+  const gaugeOf = async (ui: Mounted) => (await svgs(ui)).find(s => s.source.includes('viewBox="0 0 16 16"'))
+  const clawdsOf = async (ui: Mounted) => (await svgs(ui)).filter(s => s.source.includes('viewBox="0 0 44 30"')).map(s => s.source)
+  await $.session.start({ cwd: '/w', surface: 'desktop', isInteractive: true })
+
+  const strip = await $.ui.mount(STRIP('desktop', 4, 120))
+  const shown = await gaugeOf(strip)
+  // A dial, no words: 12 px, smaller than the title line; calm grey at 42% used.
+  expect(shown).toBeDefined()
+  expect([shown?.props.width, shown?.props.height]).toEqual([12, 12])
+  expect(shown?.source).toContain('#8F8A83')
+  expect(shown?.source).not.toMatch(/<text|[0-9]+%|limit/)
+  expect(String(shown?.props.alt)).toContain('5-hour limit')
+  const all = (await texts(strip)).join('\n')
+  expect(all).not.toContain('5h limit')
+  expect(all).not.toContain('resets')
+  expect(all).not.toMatch(/2h 13m|%/)
+  // The title gives way first; the dial never shrinks.
+  expect((await strip.find({ type: 'Text', text: /^Refactor auth module$/ }))?.props.maxLines).toBe(1)
+  const boxes = await strip.findAll({ type: 'Box' })
+  expect(boxes.find(b => b.text === 'Refactor auth module' && b.props.flexShrink !== undefined)?.props).toEqual({
+    flexShrink: 1,
+    minWidth: 0,
+  })
+  expect(boxes.some(b => b.props.flexShrink === 0)).toBe(true)
+  const before = await clawdsOf(strip)
+  expect(before.length).toBe(2)
+
+  // Amber from 70% used, red from 90%; the Clawds keep the same source, at the same moment.
+  await measure(resetsAt, 75)
+  expect((await gaugeOf(strip))?.source).toContain('#BD7D10')
+  expect(await clawdsOf(strip)).toEqual(before)
+  await measure(resetsAt, 95)
+  expect((await gaugeOf(strip))?.source).toContain('#D4553F')
+  expect(String((await gaugeOf(strip))?.props.alt)).toContain('nearly used up')
+  expect(await clawdsOf(strip)).toEqual(before)
+
+  // The figures go, the dial goes; nothing stands in its place.
+  await measure(undefined, 42)
+  expect(await gaugeOf(strip)).toBeUndefined()
+  expect(await clawdsOf(strip)).toEqual(before)
+
+  // Back again, then the window passes: no made-up value.
+  await measure(new Date(NOW + 45 * 60_000).toISOString())
+  expect(await gaugeOf(strip)).toBeDefined()
+  await measure(new Date(NOW - 60_000).toISOString())
+  expect(await gaugeOf(strip)).toBeUndefined()
+  expect(await clawdsOf(strip)).toEqual(before)
+  await strip.unmount()
+})
+
+test('terminal strip: coloured dots instead of pictures, one row per sub-agent, the 5-hour glyph on the right', async ($, on) => {
+  engine(
+    on,
+    [agent('a', 'write tests'), agent('b', 'update docs', undefined, 'waiting')],
+    new Date(NOW + (2 * 60 + 13) * 60_000).toISOString(),
+  )
+  await $.session.start({ cwd: '/w', surface: 'terminal', isInteractive: true })
+
+  const strip = await $.ui.mount(STRIP('terminal', 6, 120))
+  expect((await strip.findAll({ type: 'Svg' })).length).toBe(0)
+  const dots = (await strip.findAll({ type: 'Text' })).filter(t => t.text === '●' || t.text === '○')
+  // Main coral (the theme's own), the running sub-agent in its colour, the waiting one hollow and quiet.
+  expect(dots.map(d => [d.text, d.props.color])).toEqual([
+    ['●', 'claude'],
+    ['●', '#8E7CF0'],
+    ['○', 'inactive'],
+  ])
+  // 2h 13m of 5h left: half a circle, in the theme's quiet colour; no words, no digits.
+  const glyph = (await strip.findAll({ type: 'Text' })).find(t => t.text === '◑')
+  expect(glyph?.props.color).toBe('inactive')
+  const all = (await texts(strip)).join('\n')
+  expect(all).not.toMatch(/5h limit|resets|2h 13m|%/)
+  expect(all).toContain('awaiting approval')
+  // Top-level sub-agents skip "parent: this chat" on the terminal: the indent says it.
+  expect(all).not.toContain('parent: this chat')
+  const warn = await strip.find({ type: 'Text', text: /^awaiting approval$/ })
+  expect(warn?.props.color).toBe('warning')
+  await strip.unmount()
+})
+
+test('terminal strip folds five sub-agents into one row of dots', async ($, on) => {
+  engine(on, ['a', 'b', 'c', 'd', 'e'].map(id => agent(id, `task ${id}`)))
+  await $.session.start({ cwd: '/w', surface: 'terminal', isInteractive: true })
+
+  const strip = await $.ui.mount(STRIP('terminal', 10))
+  const all = (await texts(strip)).join('\n')
+  expect(all).toContain('5 sub-agents, 5 running')
+  expect(all).toContain('Task a · Task b · Task c · Task d · Task e')
+  // No 5-hour figures: no glyph rather than a made-up one.
+  expect(all).not.toMatch(/[◔◑◕]/)
+  await strip.unmount()
+})
+
+test('the dial shows only true figures, only before the window ends, and steps only when its drawing would', () => {
+  const at = (minutes: number) => new Date(NOW + minutes * 60_000).toISOString()
+  const w = (minutes: number, percentUsed = 42) => fiveHour([{ kind: 'five_hour', percentUsed, resetsAt: at(minutes) }], NOW)
+  expect(w(150)).toEqual({ left: 0.5, used: 42 })
+  expect(w(-1)).toBeUndefined()
+  expect(fiveHour([{ kind: 'five_hour', percentUsed: 7 }], NOW)).toBeUndefined()
+  expect(fiveHour([{ kind: 'seven_day', percentUsed: 7, resetsAt: at(60) }], NOW)).toBeUndefined()
+  expect(gauge(undefined, DIAL_STEPS)).toBe('')
+  // Ten-minute steps on the dial: a minute that stays inside a step changes nothing, so nothing redraws.
+  expect(gauge(w(133), DIAL_STEPS)).toBe('14|calm')
+  expect(gauge(w(131), DIAL_STEPS)).toBe('14|calm')
+  expect(gauge(w(129), DIAL_STEPS)).toBe('13|calm')
+  // A window still running never shows empty.
+  expect(gauge(w(0.5), DIAL_STEPS)).toBe('1|calm')
+  // The terminal in quarters: ◔ ◑ ◕ ●.
+  expect([300, 200, 133, 60].map(m => PIES[Number(gauge(w(m), PIES.length).split('|')[0]) - 1])).toEqual(['●', '◕', '◑', '◔'])
+  // Thresholds: calm, amber from 70%, red from 90%.
+  expect([0, 69.9, 70, 89.9, 90, 100].map(tone)).toEqual(['calm', 'calm', 'warning', 'warning', 'error', 'error'])
+  expect(gauge(w(60, 72), PIES.length)).toBe('1|warning')
+  // Full: a whole disc; otherwise a wedge that ends at twelve o'clock.
+  expect(dialSource('30|calm')).toContain('<circle cx="8" cy="8" r="4.4"/>')
+  expect(dialSource('15|calm')).toContain('<path d="M8 8L8 12.4A4.4 4.4 0 0 1 8 3.6Z"/>')
+  expect(dialSource('5|error')).toContain('fill="#D4553F"')
+  expect(sentence('write tests')).toBe('Write tests')
+})
+
+test('a colour stays with its agent for life, a finished agent frees its colour', () => {
+  let paint = assign({ slots: {}, next: 0 }, ['a', 'b', 'c'], 1)
+  expect(['a', 'b', 'c'].map(id => paint.slots[id]?.slot)).toEqual([0, 1, 2])
+  paint = assign(paint, ['a', 'c'], 2)
+  paint = assign(paint, ['a', 'c', 'd'], 3)
+  // b finished: a and c stay put, the newcomer d takes the next colour, not b's.
+  expect(['a', 'c', 'd'].map(id => paint.slots[id]?.slot)).toEqual([0, 2, 3])
+  expect(paint.slots.a?.since).toBe(1)
+  const many = assign({ slots: {}, next: 0 }, Array.from({ length: 10 }, (_, i) => `x${i}`), 0)
+  const fills = Object.values(many.slots).map(s => colour(s.slot)[0])
+  expect(new Set(fills).size).toBe(10)
+  for (const f of fills) expect(['#D77757', '#F2C230', '#8F8A83']).not.toContain(f)
+})
+
+// The Clawd's drawing is the same as before the 5-hour dial came: same markup, character for character.
+const hash = (s: string) => {
+  let x = 5381
+  for (let i = 0; i < s.length; i++) x = ((x * 33) ^ s.charCodeAt(i)) >>> 0
+  return x
+}
+
+test('the Clawd sources are unchanged', () => {
+  expect(hash(clawd('#D77757', '#F2A08C', 0))).toBe(2684605093)
+  expect(hash(clawd('#8F8A83', '#8F8A83'))).toBe(1494890291)
+  expect(hash(clawd('#8E7CF0', '#C4BAF7', 3.21))).toBe(1662518245)
+})
+
+test('an idle Clawd is grey and still; the routine starts and ends standing in the middle', () => {
+  const idle = clawd('#8F8A83', '#8F8A83')
+  expect(idle).not.toContain('<animate')
+  expect(idle).not.toContain('#F2A08C')
+  expect(PERIOD).toBeGreaterThan(12)
+  expect(JSON.stringify(parts(ROUTINE[0]![0]))).toBe(JSON.stringify(parts(ROUTINE.at(-1)![0])))
+  // Every pose stays inside the 44x30 canvas.
+  for (const [pose] of ROUTINE)
+    for (const [x, y, w, h] of parts(pose))
+      if (w) expect(x >= 0 && y >= 0 && x + w <= 44 && y + h <= 30).toBe(true)
+})
+
+test('six sub-agents on desktop become one row of small Clawds, none dropped', async ($, on) => {
+  engine(on, ['a', 'b', 'c', 'd', 'e', 'f'].map(id => agent(id, `task ${id}`)))
+  await $.session.start({ cwd: '/w', surface: 'desktop', isInteractive: true })
+  const strip = await $.ui.mount(STRIP('desktop'))
+  const icons = await strip.findAll({ type: 'Svg' })
+  expect(icons.length).toBe(7)
+  const fills = icons.map(i => /<rect fill="(#[0-9A-F]{6})"/.exec(String(i.props.source))?.[1])
+  expect(new Set(fills).size).toBe(7)
+  const all = (await texts(strip)).join('\n')
+  expect(all).toContain('6 sub-agents, 6 running')
+  expect(all).toContain('Task a · Task b')
+  await strip.unmount()
+})
