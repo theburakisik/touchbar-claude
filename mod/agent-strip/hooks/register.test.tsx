@@ -109,7 +109,7 @@ test('desktop strip: a Clawd per agent, labelled lines with the new hierarchy', 
   const lead = await strip.find({ type: 'Text', text: /^Orchestrator$/ })
   expect(lead?.props.color).toBe('claude')
   expect(all).not.toContain('%')
-  expect(icons.some(i => String(i.props.source).includes('viewBox="0 0 36 6"'))).toBe(false)
+  expect(icons.some(i => String(i.props.source).includes('viewBox="0 0 51 8"'))).toBe(false)
   await strip.unmount()
 })
 
@@ -125,7 +125,7 @@ test('desktop strip: a wordless bar at the right of the main title, gone without
   }
   type Mounted = { findAll: (q: { type: 'Svg' }) => Promise<{ props: Record<string, unknown> }[]> }
   const svgs = async (ui: Mounted) => (await ui.findAll({ type: 'Svg' })).map(i => ({ source: String(i.props.source), props: i.props }))
-  const gaugeOf = async (ui: Mounted) => (await svgs(ui)).find(s => s.source.includes('viewBox="0 0 36 6"'))
+  const gaugeOf = async (ui: Mounted) => (await svgs(ui)).find(s => s.source.includes('viewBox="0 0 51 8"'))
   const clawdsOf = async (ui: Mounted) => (await svgs(ui)).filter(s => s.source.includes('viewBox="0 0 44 30"')).map(s => s.source)
   await $.session.start({ cwd: '/w', surface: 'desktop', isInteractive: true })
 
@@ -133,8 +133,8 @@ test('desktop strip: a wordless bar at the right of the main title, gone without
   const shown = await gaugeOf(strip)
   // A bar, no words: 36x6 px, lower than the title line; calm grey at 42% used.
   expect(shown).toBeDefined()
-  expect([shown?.props.width, shown?.props.height]).toEqual([36, 6])
-  expect(shown?.source).toContain('#8F8A83')
+  expect([shown?.props.width, shown?.props.height]).toEqual([51, 8])
+  expect(shown?.source).toContain('<rect y="3.5" width="19.2" height="4" rx="2" fill="#5A8EC9"/>')
   expect(shown?.source).not.toMatch(/<text|[0-9]+%|limit/)
   expect(String(shown?.props.alt)).toContain('5-hour limit')
   const all = (await texts(strip)).join('\n')
@@ -192,7 +192,7 @@ test('terminal strip: coloured dots instead of pictures, one row per sub-agent, 
     ['●', '#8E7CF0'],
     ['○', 'inactive'],
   ])
-  // 2h 13m of 5h left: half a circle, in the theme's quiet colour; no words, no digits.
+  // 42% used: half a circle, in the theme's quiet colour; no words, no digits.
   const glyph = (await strip.findAll({ type: 'Text' })).find(t => t.text === '◑')
   expect(glyph?.props.color).toBe('inactive')
   const all = (await texts(strip)).join('\n')
@@ -256,31 +256,38 @@ test('terminal strip folds five sub-agents into one row of dots', async ($, on) 
   await strip.unmount()
 })
 
-test('the bar shows only true figures, only before the window ends, and steps only when its drawing would', () => {
+test('the bar shows the share used, only from true figures and before the window ends, and steps only when its drawing would', () => {
   const at = (minutes: number) => new Date(NOW + minutes * 60_000).toISOString()
-  const w = (minutes: number, percentUsed = 42) => fiveHour([{ kind: 'five_hour', percentUsed, resetsAt: at(minutes) }], NOW)
-  expect(w(150)).toEqual({ left: 0.5, used: 42 })
-  expect(w(-1)).toBeUndefined()
+  const w = (percentUsed: number, minutes = 150) => fiveHour([{ kind: 'five_hour', percentUsed, resetsAt: at(minutes) }], NOW)
+  expect(w(42)).toBe(42)
+  expect(w(120)).toBe(100)
+  // An ended window, missing figures or another limit: no value, so no bar and no glyph.
+  expect(w(42, -1)).toBeUndefined()
   expect(fiveHour([{ kind: 'five_hour', percentUsed: 7 }], NOW)).toBeUndefined()
   expect(fiveHour([{ kind: 'seven_day', percentUsed: 7, resetsAt: at(60) }], NOW)).toBeUndefined()
   expect(gauge(undefined, DIAL_STEPS)).toBe('')
-  // Ten-minute steps on the bar: a minute that stays inside a step changes nothing, so nothing redraws.
-  expect(gauge(w(133), DIAL_STEPS)).toBe('14|calm')
-  expect(gauge(w(131), DIAL_STEPS)).toBe('14|calm')
-  expect(gauge(w(129), DIAL_STEPS)).toBe('13|calm')
-  // A window still running never shows empty.
-  expect(gauge(w(0.5), DIAL_STEPS)).toBe('1|calm')
-  // The terminal in quarters: ◔ ◑ ◕ ●.
-  expect([300, 200, 133, 60].map(m => PIES[Number(gauge(w(m), PIES.length).split('|')[0]) - 1])).toEqual(['●', '◕', '◑', '◔'])
+  // 5% steps on the bar: a change that stays inside a step changes nothing, so nothing redraws.
+  expect(gauge(w(41), DIAL_STEPS)).toBe('8|calm')
+  expect(gauge(w(42), DIAL_STEPS)).toBe('8|calm')
+  expect(gauge(w(43), DIAL_STEPS)).toBe('9|calm')
+  expect(gauge(w(0), DIAL_STEPS)).toBe('0|calm')
+  expect(gauge(w(100), DIAL_STEPS)).toBe('20|error')
+  // The terminal in quarters, filling up as usage grows: ○ ◔ ◑ ◕ ●.
+  expect([0, 20, 42, 70, 95].map(u => PIES[Number(gauge(w(u), PIES.length - 1).split('|')[0])])).toEqual(['○', '◔', '◑', '◕', '●'])
   // Thresholds: calm, amber from 70%, red from 90%.
   expect([0, 69.9, 70, 89.9, 90, 100].map(tone)).toEqual(['calm', 'calm', 'warning', 'warning', 'error', 'error'])
-  expect(gauge(w(60, 72), PIES.length)).toBe('1|warning')
-  // The faint track is always full length; the solid bar is the time left, never shorter than a dot.
-  expect(dialSource('30|calm')).toContain('<rect width="36" height="6" rx="3" fill="#8F8A83" fill-opacity="0.3"/>')
-  expect(dialSource('30|calm')).toContain('<rect width="36" height="6" rx="3" fill="#8F8A83"/>')
-  expect(dialSource('15|calm')).toContain('<rect width="18" height="6" rx="3" fill="#8F8A83"/>')
-  expect(dialSource('1|calm')).toContain('<rect width="6" height="6" rx="3" fill="#8F8A83"/>')
-  expect(dialSource('5|error')).toContain('fill="#D4553F"')
+  expect(gauge(w(72), PIES.length - 1)).toBe('3|warning')
+  // The faint track is always full length; the fill grows from the left with the share used, never shorter
+  // than a dot; with no usage only the track is drawn.
+  const track = '<rect y="3.5" width="48" height="4" rx="2" fill="#8F8A83" fill-opacity="0.24"/>'
+  expect(dialSource('20|error')).toContain(track)
+  expect(dialSource('20|error')).toContain('<rect y="3.5" width="48" height="4" rx="2" fill="#D4553F"/>')
+  expect(dialSource('10|calm')).toContain('<rect y="3.5" width="24" height="4" rx="2" fill="#5A8EC9"/>')
+  expect(dialSource('15|warning')).toContain('<rect y="3.5" width="36" height="4" rx="2" fill="#BD7D10"/>')
+  expect(dialSource('1|calm')).toContain('<rect y="3.5" width="4" height="4" rx="2" fill="#5A8EC9"/>')
+  expect(dialSource('0|calm')).toContain(track)
+  expect(dialSource('0|calm').match(/<rect/g)?.length).toBe(1)
+  expect(dialSource('10|calm')).not.toMatch(/<text|[0-9]+%/)
   expect(sentence('write tests')).toBe('Write tests')
 })
 

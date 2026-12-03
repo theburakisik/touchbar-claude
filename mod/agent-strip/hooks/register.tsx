@@ -9,8 +9,8 @@ const agents = atom({ plugin: 'agent-strip', key: 'agents' } as const, [])
 const isMainBusy = atom({ plugin: 'agent-strip', key: 'isMainBusy' } as const, false)
 // Each open sub-agent's colour and the moment it joined the strip; kept across reloads.
 const paint = atom({ plugin: 'agent-strip', key: 'paint' } as const, { slots: {}, next: 0 })
-// The 5-hour window, drawn without words: `dial` for the surfaces that draw an Svg ("14|warning", the time
-// left in DIAL_STEPS steps and the tone), `pie` for the terminal ("2|warning", one of PIES). Each changes only
+// The 5-hour limit's usage, drawn without words: `dial` for the surfaces that draw an Svg ("14|warning", the
+// share used in DIAL_STEPS steps and the tone), `pie` for the terminal ("2|warning", its place in PIES). Each changes only
 // when its own drawing would, so a surface redraws for nothing else; '' when there is nothing true to show.
 const dial = atom({ plugin: 'agent-strip', key: 'dial' } as const, '')
 const pie = atom({ plugin: 'agent-strip', key: 'pie' } as const, '')
@@ -379,48 +379,49 @@ export const titleFrom = (lines: string) => {
   }
 }
 
-const WINDOW = 5 * 60 * 60_000
-
-// The 5-hour window: the share of it still to run before the reset (0 to 1) and the percent used; undefined
-// when it is missing or already over, never a made-up value.
+// The percent of the 5-hour limit used (0 to 100); undefined when it is missing or the window is over (an
+// ended window's usage says nothing), never a made-up value.
 export const fiveHour = (limits: readonly SessionRateLimit[], now: number) => {
   const w = limits.find(l => l.kind === 'five_hour')
   const at = Date.parse(w?.resetsAt ?? '')
   if (!w || !(w.percentUsed >= 0) || !(at > now)) return undefined
 
-  return { left: Math.min(1, (at - now) / WINDOW), used: w.percentUsed }
+  return Math.min(100, w.percentUsed)
 }
 
 // Calm until 70% used, amber from 70%, red from 90%.
 export type Tone = 'calm' | 'warning' | 'error'
 export const tone = (used: number): Tone => (used >= 90 ? 'error' : used >= 70 ? 'warning' : 'calm')
 
-// The bar moves in 10-minute steps; the terminal's glyph in quarters. Rounded up: a window still running
-// never shows empty.
-export const DIAL_STEPS = 30
-export const PIES = ['◔', '◑', '◕', '●']
-export const gauge = (w: ReturnType<typeof fiveHour>, steps: number) =>
-  w ? `${Math.ceil(w.left * steps)}|${tone(w.used)}` : ''
+// The bar moves in 5% steps, the terminal's glyph in quarters: a change inside a step redraws nothing.
+export const DIAL_STEPS = 20
+export const PIES = ['○', '◔', '◑', '◕', '●']
+export const gauge = (used: number | undefined, steps: number) =>
+  used === undefined ? '' : `${Math.round((used / 100) * steps)}|${tone(used)}`
 
-// Mid tones that keep 3:1 against both the light and the dark band.
-export const DIAL_COLOURS: Record<Tone, string> = { calm: GREY, warning: '#BD7D10', error: '#D4553F' }
+// Tones that keep 3:1 against both the light and the dark band; the calm one a soft blue, not a muddy grey.
+export const DIAL_COLOURS: Record<Tone, string> = { calm: '#5A8EC9', warning: '#BD7D10', error: '#D4553F' }
 
-// A short level bar (px): the 12 px dial could not be read on the real band; a bar's length reads at a glance.
-export const BAR = { width: 36, height: 6 }
+// The drawing's box (px) and the slim pill in it: 48x4 with 3 px free on the right. The pill sits 1.5 px below
+// the middle, level with the title's lowercase letters.
+export const BAR = { width: 51, height: 8 }
+const PILL = { width: 48, height: 4, y: 3.5 }
 
-// A faint track for the whole window and, over it, a solid bar for the time left until the reset: it shortens
-// from the right as the window runs out, and never gets shorter than a dot. No digits, no words.
+// A faint track for the whole limit, translucent so it reads dark on the dark band and light on the light one;
+// over it a solid fill for the share used, growing from the left, never shorter than a dot. No usage, just the
+// track. No digits, no words.
 export const dialSource = (state: string) => {
   const [step, t] = state.split('|')
-  const left = Math.min(1, Number(step) / DIAL_STEPS)
+  const used = Math.min(1, Number(step) / DIAL_STEPS)
   const paint = DIAL_COLOURS[(t as Tone) in DIAL_COLOURS ? (t as Tone) : 'calm']
-  const { width: w, height: h } = BAR
-  const fill = +Math.max(h, w * left).toFixed(2)
+  const { width: w, height: h, y } = PILL
+  const fill = used > 0 ? +Math.max(h, w * used).toFixed(2) : 0
 
   return (
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}">` +
-    `<rect width="${w}" height="${h}" rx="${h / 2}" fill="${paint}" fill-opacity="0.3"/>` +
-    `<rect width="${fill}" height="${h}" rx="${h / 2}" fill="${paint}"/></svg>`
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${BAR.width} ${BAR.height}" width="${BAR.width}" height="${BAR.height}">` +
+    `<rect y="${y}" width="${w}" height="${h}" rx="${h / 2}" fill="${GREY}" fill-opacity="0.24"/>` +
+    (fill ? `<rect y="${y}" width="${fill}" height="${h}" rx="${h / 2}" fill="${paint}"/>` : '') +
+    `</svg>`
   )
 }
 
@@ -443,9 +444,9 @@ async function loadJob($: EngineInterface) {
 async function loadLimit($: EngineInterface) {
   try {
     const { rateLimits } = await $.session.usage()
-    const w = fiveHour(rateLimits, await $.clock.now())
-    const nextDial = gauge(w, DIAL_STEPS)
-    const nextPie = gauge(w, PIES.length)
+    const used = fiveHour(rateLimits, await $.clock.now())
+    const nextDial = gauge(used, DIAL_STEPS)
+    const nextPie = gauge(used, PIES.length - 1)
     if (nextDial !== (await read($, dial))) await update($, dial, () => nextDial)
     if (nextPie !== (await read($, pie))) await update($, pie, () => nextPie)
   } catch {
@@ -622,17 +623,18 @@ export const register: Register = on => {
         {text}
       </Text>
     )
-    // The main agent's title row: the 5-hour window at its right end as a short bar (a glyph on the
+    // The main agent's title row: the 5-hour limit's usage at its right end as a slim bar (a glyph on the
     // terminal), no words; when room runs short the title gives way first. Smaller than the line, so the
     // row keeps its height as it comes and goes. Each surface reads only its own value.
-    const [step, shade] = (Svg ? await read($, dial) : await read($, pie)).split('|')
+    const state = Svg ? await read($, dial) : await read($, pie)
+    const [step, shade] = state.split('|')
     const level = Number(step)
     const t: Tone = shade === 'warning' || shade === 'error' ? shade : 'calm'
-    const label = `5-hour limit: time left until reset${t === 'error' ? ', nearly used up' : t === 'warning' ? ', usage high' : ''}`
-    const gaugeMark = !(level > 0) ? null : Svg ? (
+    const label = `5-hour limit: share used${t === 'error' ? ', nearly used up' : t === 'warning' ? ', usage high' : ''}`
+    const gaugeMark = !state ? null : Svg ? (
       <Svg source={dialSource(`${level}|${t}`)} alt={label} width={BAR.width} height={BAR.height} />
     ) : (
-      <Text color={t === 'calm' ? 'inactive' : t}>{PIES[Math.min(level, PIES.length) - 1]}</Text>
+      <Text color={t === 'calm' ? 'inactive' : t}>{PIES[Math.min(level, PIES.length - 1)]}</Text>
     )
     const headline = (text: string) => (
       <Box flexDirection="row" justifyContent="space-between" alignItems="center" gap={2}>

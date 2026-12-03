@@ -8,7 +8,7 @@ open for that agent; an agent that only waits for its own background work says "
 It does not need a Touch Bar or the touchbar-claude app. **It is the part of this project that works on any
 Mac.**
 
-![The main agent alone, with the short 5-hour limit bar at the right end](../../docs/images/strip-main.png)
+![The main agent alone, with the slim 5-hour usage bar at the right end](../../docs/images/strip-main.png)
 
 From five sub-agents on (or when the rows do not fit) the strip turns compact: one row of small Clawds,
 and the sub-agents' jobs on one line.
@@ -20,9 +20,9 @@ and the sub-agents' jobs on one line.
 | Claude desktop app | An animated pixel Clawd per agent, plus the text rows | Verified |
 | Claude Code in a terminal | The text rows (the animated Clawd is drawn with an SVG, which only the desktop app shows) | Verified |
 | Claude Code in a terminal | A coloured text glyph in place of the Clawd | Added, not yet verified in a real terminal |
-| Both | A wordless 5-hour limit visual at the right end of the main agent's title row: a short bar in the desktop app (its length = time left until the reset, shrinking from the right over a faint full-length track; grey, amber from 70% used, red from 90%), one pie glyph in the terminal; hidden when there are no figures | Added, not yet verified in the real apps |
+| Both | How much of the 5-hour limit is used, without words, at the right end of the main agent's title row: a slim bar in the desktop app that fills from the left over a faint track (soft blue, amber from 70% used, red from 90%), and one glyph in the terminal that fills the same way (○ ◔ ◑ ◕ ●); hidden when there are no figures or the window has ended | Added, not yet verified in the real apps |
 
-![The 5-hour limit bar in four states](../../docs/images/strip-limit-visual.png)
+![The 5-hour usage bar at 20%, 55%, 75% and 95% used](../../docs/images/strip-limit-visual.png)
 
 Unofficial: not affiliated with or endorsed by Anthropic. Clawd is Anthropic's mascot; the pixel art here
 is a fan rendering.
