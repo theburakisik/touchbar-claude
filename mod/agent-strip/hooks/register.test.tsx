@@ -109,11 +109,11 @@ test('desktop strip: a Clawd per agent, labelled lines with the new hierarchy', 
   const lead = await strip.find({ type: 'Text', text: /^Orchestrator$/ })
   expect(lead?.props.color).toBe('claude')
   expect(all).not.toContain('%')
-  expect(icons.some(i => String(i.props.source).includes('viewBox="0 0 51 8"'))).toBe(false)
+  expect(icons.some(i => String(i.props.source).includes('viewBox="0 0 48 8"'))).toBe(false)
   await strip.unmount()
 })
 
-test('desktop strip: a wordless bar at the right of the main title, gone without figures or once the window ends', async ($, on) => {
+test('desktop strip: a small caption over the bar at the main agent\'s right end, both gone without figures or once the window ends', async ($, on) => {
   let used = 42
   let resetsAt: string | undefined = new Date(NOW + (2 * 60 + 13) * 60_000).toISOString()
   engine(on, [agent('a', 'write tests')], () => resetsAt, () => used)
@@ -125,45 +125,55 @@ test('desktop strip: a wordless bar at the right of the main title, gone without
   }
   type Mounted = { findAll: (q: { type: 'Svg' }) => Promise<{ props: Record<string, unknown> }[]> }
   const svgs = async (ui: Mounted) => (await ui.findAll({ type: 'Svg' })).map(i => ({ source: String(i.props.source), props: i.props }))
-  const gaugeOf = async (ui: Mounted) => (await svgs(ui)).find(s => s.source.includes('viewBox="0 0 51 8"'))
+  const gaugeOf = async (ui: Mounted) => (await svgs(ui)).find(s => s.source.includes('viewBox="0 0 48 8"'))
   const clawdsOf = async (ui: Mounted) => (await svgs(ui)).filter(s => s.source.includes('viewBox="0 0 44 30"')).map(s => s.source)
   await $.session.start({ cwd: '/w', surface: 'desktop', isInteractive: true })
 
   const strip = await $.ui.mount(STRIP('desktop', 4, 120))
   const shown = await gaugeOf(strip)
-  // A bar, no words: 36x6 px, lower than the title line; calm grey at 42% used.
+  // The bar as before: 51x8 px, lower than its line; calm blue at 42% used. No words in the drawing.
   expect(shown).toBeDefined()
-  expect([shown?.props.width, shown?.props.height]).toEqual([51, 8])
+  expect([shown?.props.width, shown?.props.height]).toEqual([48, 8])
   expect(shown?.source).toContain('<rect y="3.5" width="19.2" height="4" rx="2" fill="#5A8EC9"/>')
   expect(shown?.source).not.toMatch(/<text|[0-9]+%|limit/)
-  expect(String(shown?.props.alt)).toContain('5-hour limit')
+  expect(String(shown?.props.alt)).toContain('5-hour limit: 42% used')
+  // A quiet caption above it: the same percent, rounded, in digits of one width. No time left.
+  const caption = await strip.find({ type: 'Text', text: /^5h limit · 42%$/ })
+  expect(caption?.props).toMatchObject({ size: 'caption', tabular: true, maxLines: 1 })
+  expect((await strip.findAll({ type: 'Text', text: /^(5h limit|42%)$/ })).map(t => t.props.dimColor)).toEqual([true, true])
   const all = (await texts(strip)).join('\n')
-  expect(all).not.toContain('5h limit')
   expect(all).not.toContain('resets')
-  expect(all).not.toMatch(/2h 13m|%/)
-  // The title gives way first; the bar never shrinks.
+  expect(all).not.toMatch(/2h 13m/)
+  // The caption on the title's line, the bar on the details line: both at the right end and never shrinking;
+  // the title gives way first.
   expect((await strip.find({ type: 'Text', text: /^Refactor auth module$/ }))?.props.maxLines).toBe(1)
   const boxes = await strip.findAll({ type: 'Box' })
   expect(boxes.find(b => b.text === 'Refactor auth module' && b.props.flexShrink !== undefined)?.props).toEqual({
     flexShrink: 1,
     minWidth: 0,
   })
-  expect(boxes.some(b => b.props.flexShrink === 0)).toBe(true)
+  expect(boxes.filter(b => b.props.flexShrink === 0).map(b => b.text)).toEqual(['5h limit · 42%', ''])
+  expect(boxes.filter(b => b.props.justifyContent === 'space-between').map(b => b.text)).toEqual([
+    'Refactor auth module5h limit · 42%',
+    'Orchestrator · 1 agent · Sonnet 5.5 · working',
+  ])
   const before = await clawdsOf(strip)
   expect(before.length).toBe(2)
 
   // Amber from 70% used, red from 90%; the Clawds keep the same source, at the same moment.
   await measure(resetsAt, 75)
   expect((await gaugeOf(strip))?.source).toContain('#BD7D10')
+  expect(await strip.find({ type: 'Text', text: /^5h limit · 75%$/ })).toBeDefined()
   expect(await clawdsOf(strip)).toEqual(before)
   await measure(resetsAt, 95)
   expect((await gaugeOf(strip))?.source).toContain('#D4553F')
   expect(String((await gaugeOf(strip))?.props.alt)).toContain('nearly used up')
   expect(await clawdsOf(strip)).toEqual(before)
 
-  // The figures go, the bar goes; nothing stands in its place.
+  // The figures go, the caption and the bar go; nothing stands in their place.
   await measure(undefined, 42)
   expect(await gaugeOf(strip)).toBeUndefined()
+  expect((await texts(strip)).join('\n')).not.toMatch(/5h limit|%/)
   expect(await clawdsOf(strip)).toEqual(before)
 
   // Back again, then the window passes: no made-up value.
@@ -171,11 +181,12 @@ test('desktop strip: a wordless bar at the right of the main title, gone without
   expect(await gaugeOf(strip)).toBeDefined()
   await measure(new Date(NOW - 60_000).toISOString())
   expect(await gaugeOf(strip)).toBeUndefined()
+  expect((await texts(strip)).join('\n')).not.toMatch(/5h limit|%/)
   expect(await clawdsOf(strip)).toEqual(before)
   await strip.unmount()
 })
 
-test('terminal strip: coloured dots instead of pictures, one row per sub-agent, the 5-hour glyph on the right', async ($, on) => {
+test('terminal strip: coloured dots instead of pictures, one row per sub-agent, the 5-hour caption and glyph on the right', async ($, on) => {
   engine(
     on,
     [agent('a', 'write tests'), agent('b', 'update docs', undefined, 'waiting')],
@@ -192,17 +203,24 @@ test('terminal strip: coloured dots instead of pictures, one row per sub-agent, 
     ['●', '#8E7CF0'],
     ['○', 'inactive'],
   ])
-  // 42% used: half a circle, in the theme's quiet colour; no words, no digits.
+  // 42% used: half a circle, in the theme's quiet colour, after a quiet caption; no time left.
   const glyph = (await strip.findAll({ type: 'Text' })).find(t => t.text === '◑')
   expect(glyph?.props.color).toBe('inactive')
+  expect((await strip.findAll({ type: 'Box' })).find(b => b.props.flexShrink === 0)?.text).toBe('5h limit · 42%◑')
   const all = (await texts(strip)).join('\n')
-  expect(all).not.toMatch(/5h limit|resets|2h 13m|%/)
+  expect(all).not.toMatch(/resets|2h 13m/)
   // `waiting` is no permission ask: a quiet "waiting", never the word approval.
   expect(all).not.toContain('approval')
   // Top-level sub-agents skip "parent: this chat" on the terminal: the indent says it.
   expect(all).not.toContain('parent: this chat')
   expect((await strip.find({ type: 'Text', text: /^waiting$/ }))?.props.color).toBe('inactive')
   await strip.unmount()
+
+  // A narrow terminal (under 100 columns) drops the words and keeps the percent and the glyph.
+  const narrow = await $.ui.mount(STRIP('terminal', 6, 80))
+  expect((await narrow.findAll({ type: 'Box' })).find(b => b.props.flexShrink === 0)?.text).toBe('42%◑')
+  expect((await texts(narrow)).join('\n')).not.toContain('5h limit')
+  await narrow.unmount()
 })
 
 test('an agent waiting on its own background work asks nothing; a real permission prompt shows "awaiting approval"', async ($, on) => {
@@ -256,7 +274,7 @@ test('terminal strip folds five sub-agents into one row of dots', async ($, on) 
   await strip.unmount()
 })
 
-test('the bar shows the share used, only from true figures and before the window ends, and steps only when its drawing would', () => {
+test('the bar and caption show the share used, only from true figures and before the window ends, and step only when their drawing would', () => {
   const at = (minutes: number) => new Date(NOW + minutes * 60_000).toISOString()
   const w = (percentUsed: number, minutes = 150) => fiveHour([{ kind: 'five_hour', percentUsed, resetsAt: at(minutes) }], NOW)
   expect(w(42)).toBe(42)
@@ -266,17 +284,18 @@ test('the bar shows the share used, only from true figures and before the window
   expect(fiveHour([{ kind: 'five_hour', percentUsed: 7 }], NOW)).toBeUndefined()
   expect(fiveHour([{ kind: 'seven_day', percentUsed: 7, resetsAt: at(60) }], NOW)).toBeUndefined()
   expect(gauge(undefined, DIAL_STEPS)).toBe('')
-  // 5% steps on the bar: a change that stays inside a step changes nothing, so nothing redraws.
-  expect(gauge(w(41), DIAL_STEPS)).toBe('8|calm')
-  expect(gauge(w(42), DIAL_STEPS)).toBe('8|calm')
-  expect(gauge(w(43), DIAL_STEPS)).toBe('9|calm')
-  expect(gauge(w(0), DIAL_STEPS)).toBe('0|calm')
-  expect(gauge(w(100), DIAL_STEPS)).toBe('20|error')
+  // 5% steps on the bar, whole percents (rounded) in the caption: a change below a whole percent changes nothing.
+  expect(gauge(w(41), DIAL_STEPS)).toBe('8|calm|41')
+  expect(gauge(w(42), DIAL_STEPS)).toBe('8|calm|42')
+  expect(gauge(w(42.3), DIAL_STEPS)).toBe(gauge(w(41.6), DIAL_STEPS))
+  expect(gauge(w(43), DIAL_STEPS)).toBe('9|calm|43')
+  expect(gauge(w(0), DIAL_STEPS)).toBe('0|calm|0')
+  expect(gauge(w(100), DIAL_STEPS)).toBe('20|error|100')
   // The terminal in quarters, filling up as usage grows: ○ ◔ ◑ ◕ ●.
   expect([0, 20, 42, 70, 95].map(u => PIES[Number(gauge(w(u), PIES.length - 1).split('|')[0])])).toEqual(['○', '◔', '◑', '◕', '●'])
   // Thresholds: calm, amber from 70%, red from 90%.
   expect([0, 69.9, 70, 89.9, 90, 100].map(tone)).toEqual(['calm', 'calm', 'warning', 'warning', 'error', 'error'])
-  expect(gauge(w(72), PIES.length - 1)).toBe('3|warning')
+  expect(gauge(w(72), PIES.length - 1)).toBe('3|warning|72')
   // The faint track is always full length; the fill grows from the left with the share used, never shorter
   // than a dot; with no usage only the track is drawn.
   const track = '<rect y="3.5" width="48" height="4" rx="2" fill="#8F8A83" fill-opacity="0.24"/>'

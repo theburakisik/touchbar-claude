@@ -9,9 +9,10 @@ const agents = atom({ plugin: 'agent-strip', key: 'agents' } as const, [])
 const isMainBusy = atom({ plugin: 'agent-strip', key: 'isMainBusy' } as const, false)
 // Each open sub-agent's colour and the moment it joined the strip; kept across reloads.
 const paint = atom({ plugin: 'agent-strip', key: 'paint' } as const, { slots: {}, next: 0 })
-// The 5-hour limit's usage, drawn without words: `dial` for the surfaces that draw an Svg ("14|warning", the
-// share used in DIAL_STEPS steps and the tone), `pie` for the terminal ("2|warning", its place in PIES). Each changes only
-// when its own drawing would, so a surface redraws for nothing else; '' when there is nothing true to show.
+// The 5-hour limit's usage: `dial` for the surfaces that draw an Svg ("14|warning|68", the share used in DIAL_STEPS
+// steps, the tone and the rounded percent for the small caption above the bar), `pie` for the terminal ("2|warning|68",
+// its place in PIES, the tone, the percent). Each changes only when its own drawing would, so a surface redraws for
+// nothing else; '' when there is nothing true to show.
 const dial = atom({ plugin: 'agent-strip', key: 'dial' } as const, '')
 const pie = atom({ plugin: 'agent-strip', key: 'pie' } as const, '')
 // The permission prompts the engine has put to the person: the loop ('main' or the agent's id) and the tool.
@@ -393,23 +394,26 @@ export const fiveHour = (limits: readonly SessionRateLimit[], now: number) => {
 export type Tone = 'calm' | 'warning' | 'error'
 export const tone = (used: number): Tone => (used >= 90 ? 'error' : used >= 70 ? 'warning' : 'calm')
 
-// The bar moves in 5% steps, the terminal's glyph in quarters: a change inside a step redraws nothing.
+// The bar moves in 5% steps, the terminal's glyph in quarters, the caption in whole percents: a change below a
+// whole percent redraws nothing.
 export const DIAL_STEPS = 20
 export const PIES = ['○', '◔', '◑', '◕', '●']
 export const gauge = (used: number | undefined, steps: number) =>
-  used === undefined ? '' : `${Math.round((used / 100) * steps)}|${tone(used)}`
+  used === undefined ? '' : `${Math.round((used / 100) * steps)}|${tone(used)}|${Math.round(used)}`
+// A value an earlier version stored, without the percent, counts as empty: never a made-up figure.
+const GAUGE = /^\d+\|(calm|warning|error)\|\d+$/
 
 // Tones that keep 3:1 against both the light and the dark band; the calm one a soft blue, not a muddy grey.
 export const DIAL_COLOURS: Record<Tone, string> = { calm: '#5A8EC9', warning: '#BD7D10', error: '#D4553F' }
 
-// The drawing's box (px) and the slim pill in it: 48x4 with 3 px free on the right. The pill sits 1.5 px below
-// the middle, level with the title's lowercase letters.
-export const BAR = { width: 51, height: 8 }
+// The drawing's box (px) and the slim pill in it: 48x4, as wide as the box, so its right end lines up with the
+// caption's above it. The pill sits 1.5 px below the middle.
+export const BAR = { width: 48, height: 8 }
 const PILL = { width: 48, height: 4, y: 3.5 }
 
 // A faint track for the whole limit, translucent so it reads dark on the dark band and light on the light one;
 // over it a solid fill for the share used, growing from the left, never shorter than a dot. No usage, just the
-// track. No digits, no words.
+// track. No digits or words in the drawing; the percent is in the caption above it.
 export const dialSource = (state: string) => {
   const [step, t] = state.split('|')
   const used = Math.min(1, Number(step) / DIAL_STEPS)
@@ -450,7 +454,7 @@ async function loadLimit($: EngineInterface) {
     if (nextDial !== (await read($, dial))) await update($, dial, () => nextDial)
     if (nextPie !== (await read($, pie))) await update($, pie, () => nextPie)
   } catch {
-    // No figures, no bar.
+    // No figures, no caption and no bar.
   }
 }
 
@@ -623,27 +627,48 @@ export const register: Register = on => {
         {text}
       </Text>
     )
-    // The main agent's title row: the 5-hour limit's usage at its right end as a slim bar (a glyph on the
-    // terminal), no words; when room runs short the title gives way first. Smaller than the line, so the
-    // row keeps its height as it comes and goes. Each surface reads only its own value.
-    const state = Svg ? await read($, dial) : await read($, pie)
-    const [step, shade] = state.split('|')
+    // The 5-hour limit at the main agent's right end, a small stacked pair: a quiet caption level with the title
+    // ("5h limit · 42%") and under it, level with the details line, the slim bar; both flush right. On the
+    // terminal the caption and a glyph share the title row; a narrow terminal (under 100 columns) keeps the percent
+    // and the glyph only. None is taller than its line, so the strip keeps its height as they come and go. When room
+    // runs short the title gives way first. Each surface reads only its own value.
+    const raw = Svg ? await read($, dial) : await read($, pie)
+    const state = GAUGE.test(raw) ? raw : ''
+    const [step, shade, percent] = state.split('|')
     const level = Number(step)
     const t: Tone = shade === 'warning' || shade === 'error' ? shade : 'calm'
-    const label = `5-hour limit: share used${t === 'error' ? ', nearly used up' : t === 'warning' ? ', usage high' : ''}`
-    const gaugeMark = !state ? null : Svg ? (
-      <Svg source={dialSource(`${level}|${t}`)} alt={label} width={BAR.width} height={BAR.height} />
-    ) : (
-      <Text color={t === 'calm' ? 'inactive' : t}>{PIES[Math.min(level, PIES.length - 1)]}</Text>
+    const label = `5-hour limit: ${percent}% used${t === 'error' ? ', nearly used up' : t === 'warning' ? ', usage high' : ''}`
+    const isNarrow = !Svg && e.props.bodyColumns < 100
+    const caption = (
+      <Text size="caption" tabular wrap="truncate-end" maxLines={1}>
+        {isNarrow ? [] : [<Text dimColor>5h limit</Text>, <Text color="subtle"> · </Text>]}
+        <Text dimColor>{`${percent}%`}</Text>
+      </Text>
     )
-    const headline = (text: string) => (
+    const bar = Svg ? <Svg source={dialSource(`${level}|${t}`)} alt={label} width={BAR.width} height={BAR.height} /> : null
+    const glyph = <Text color={t === 'calm' ? 'inactive' : t}>{PIES[Math.min(level, PIES.length - 1)]}</Text>
+    // Text that may shorten on the left, an extra that never does on the right.
+    const pair = (left: JSX.Element, right: JSX.Element | null) => (
       <Box flexDirection="row" justifyContent="space-between" alignItems="center" gap={2}>
         <Box flexShrink={1} minWidth={0}>
-          {title(text)}
+          {left}
         </Box>
-        {gaugeMark ? <Box flexShrink={0}>{gaugeMark}</Box> : null}
+        {right ? <Box flexShrink={0}>{right}</Box> : null}
       </Box>
     )
+    const headline = (text: string) =>
+      pair(
+        title(text),
+        !state ? null : Svg ? (
+          caption
+        ) : (
+          <Box flexDirection="row" gap={1}>
+            {caption}
+            {glyph}
+          </Box>
+        ),
+      )
+    const footline = (items: Run[]) => pair(details(items), state ? bar : null)
     // Yellow only while a permission prompt is open (a question by its own name); `waiting` is quiet, it asks
     // nothing of the person.
     const asks = await read($, asking)
@@ -687,7 +712,7 @@ export const register: Register = on => {
     ]
 
     if (!Svg) {
-      // Terminal: no pictures, few rows. The main agent takes two rows, the 5-hour glyph at the right of the
+      // Terminal: no pictures, few rows. The main agent takes two rows, the 5-hour caption and glyph at the right of the
       // first; each sub-agent one row; five or more (or too little room) fold into one row of dots.
       const main = (
         <Box key="main" flexDirection="row" gap={1}>
@@ -729,13 +754,13 @@ export const register: Register = on => {
     }
 
     // A large icon with two small lines beside it: which job, who, and what it is doing right now. The main
-    // agent's text column runs to the end of the row, with the 5-hour bar at the right end of its title.
+    // agent's text column runs to the end of the row, with the 5-hour caption and the bar under it at its right end.
     const row = (key: string, text: string, info: Run[], source: string, depth: number) => (
       <Box key={key} flexDirection="row" gap={1} paddingLeft={depth * 4} alignItems="center">
         <Svg source={source} alt={text} width={depth === 0 ? 52 : 42} />
         <Box flexDirection="column" flexGrow={depth === 0 ? 1 : 0} flexShrink={1} minWidth={0}>
           {depth === 0 ? headline(text) : title(text)}
-          {details(info)}
+          {depth === 0 ? footline(info) : details(info)}
         </Box>
       </Box>
     )
