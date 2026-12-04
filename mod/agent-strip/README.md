@@ -8,7 +8,7 @@ open for that agent; an agent that only waits for its own background work says "
 It does not need a Touch Bar or the touchbar-claude app. **It is the part of this project that works on any
 Mac.**
 
-![The main agent alone, with the captioned 5-hour usage bar at the right end](../../docs/images/strip-main.png)
+![The main agent alone, with the 5-hour caption and glyph at the right end](../../docs/images/strip-main.png)
 
 From five sub-agents on (or when the rows do not fit) the strip turns compact: one row of small Clawds,
 and the sub-agents' jobs on one line.
@@ -20,9 +20,9 @@ and the sub-agents' jobs on one line.
 | Claude desktop app | An animated pixel Clawd per agent, plus the text rows | Verified |
 | Claude Code in a terminal | The text rows (the animated Clawd is drawn with an SVG, which only the desktop app shows) | Verified |
 | Claude Code in a terminal | A coloured text glyph in place of the Clawd | Added, not yet verified in a real terminal |
-| Both | How much of the 5-hour limit is used, at the right end of the main agent's row. In the desktop app a small quiet caption ("5h limit · 42%") sits on the title's line and a slim bar under it on the details line, filling from the left over a faint track (soft blue, amber from 70% used, red from 90%). In the terminal the caption and one glyph that fills the same way (○ ◔ ◑ ◕ ●) share the title row; under 100 columns only the percent and the glyph stay. The percent is the used share, rounded; hidden when there are no figures or the window has ended | Added, not yet verified in the real apps |
+| Both | How much of the 5-hour limit is used, as one line at the right end of the main agent's title row: a small quiet caption and a glyph that fills with use ("5h limit · 42% ◑", glyphs ○ ◔ ◑ ◕ ●). The glyph takes the theme's quiet colour, amber from 70% used and red from 90%. In a terminal under 100 columns only the percent and the glyph stay. The percent is the used share, rounded; hidden when there are no figures or the window has ended | Added, not yet verified in the real apps |
 
-![The captioned 5-hour usage bar at 20%, 55%, 75% and 95% used](../../docs/images/strip-limit-visual.png)
+![The 5-hour caption and its glyph at 5%, 25%, 50%, 75% and 95% used, on the dark and the light theme](../../docs/images/strip-limit-visual.png)
 
 Unofficial: not affiliated with or endorsed by Anthropic. Clawd is Anthropic's mascot; the pixel art here
 is a fan rendering.

@@ -18,7 +18,6 @@ declare module 'claude-code' {
       doing: Record<string, string>
       job: string
       paint: Paint
-      dial: string
       pie: string
       asking: Record<string, string>
     }
