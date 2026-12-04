@@ -3,6 +3,8 @@
 // all from the status line capture) and a /model button that types into the focused terminal tab
 // when (and only when) that tab runs an idle Claude Code session, or presses the documented ⌘⇧I
 // (open model menu) in the Claude desktop app's Code tab. Uses the private system-modal Touch Bar API.
+// The panel steps aside while an app other than a terminal or the Claude desktop app is in front, and comes
+// back by itself (PanelPresence; `--always-show` or the `AlwaysShow` default keep it up everywhere).
 // Stop with Ctrl-C or SIGTERM: the Touch Bar is handed back before exit.
 import AppKit
 import TouchBarClaudeCore
@@ -34,6 +36,10 @@ enum CommandLog {
 let debugPressNotification = Notification.Name("dev.touchbar-claude.debug-press")
 /// `--debug-bar minimize|dismiss|reopen` (same gate): drives the system-modal bar like the close box would.
 let debugBarNotification = Notification.Name("dev.touchbar-claude.debug-bar")
+/// `--debug-front <bundle id>` (same gate): handled as if that app had just come to the front.
+let debugFrontNotification = Notification.Name("dev.touchbar-claude.debug-front")
+/// `--debug`: also log every app activation with its bundle id (otherwise only the panel's state changes).
+let debugLogging = CommandLine.arguments.contains("--debug")
 
 /// A Clawd's colours: body and cheek (nil: no cheeks, the idle look). Eyes and highlights never change.
 struct Tint: Hashable {
@@ -398,9 +404,14 @@ final class UsageStripView: NSView {
         return unsafeBitCast(sym, to: PresenceFn.self)
     }()
 
-    static func show(_ bar: NSTouchBar, tray: NSTouchBarItem) {
+    /// Puts the Clawd in the Control Strip without presenting the bar (launch while another app is in front).
+    static func registerTray(_ tray: NSTouchBarItem) {
         addTray.map { $0.1(NSTouchBarItem.self, $0.0, tray) }
         setPresence?(tray.identifier.rawValue as NSString, true)
+    }
+
+    static func show(_ bar: NSTouchBar, tray: NSTouchBarItem) {
+        registerTray(tray)
         present.map { $0.1(NSTouchBar.self, $0.0, bar, tray.identifier.rawValue as NSString) }
     }
 
@@ -469,6 +480,15 @@ final class UsageStripView: NSView {
     var askedAccessibility = false
     var askingAutomation = false
     var lastTrusted: Bool?
+    /// Shown in Claude apps, stepped aside in others (see PanelPresence). Settings: `--always-show` or the
+    /// `AlwaysShow` default keep the old always-on bar; the `ShowInApps` default adds apps.
+    var panel = PanelPresence(settings: PanelSettings(arguments: CommandLine.arguments,
+                                                      alwaysShowDefault: UserDefaults.standard.bool(forKey: "AlwaysShow"),
+                                                      showInAppsDefault: UserDefaults.standard.stringArray(forKey: "ShowInApps")),
+                              ownBundleID: Bundle.main.bundleIdentifier)
+    /// The decision for the latest activated app, run after a short pause so a burst of switches ends in one change.
+    var pendingFront: DispatchWorkItem?
+    static let frontDebounce = 0.12
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         log("state directory: \(store.directory.path)")
@@ -479,21 +499,51 @@ final class UsageStripView: NSView {
         bar.defaultItemIdentifiers = items(layout)
         tray.view = NSButton(image: Clawd.image(tint: .idle), target: self, action: #selector(reopen))
         refresh()
-        SystemModal.show(bar, tray: tray)
-        // The close box (X) hides the bar without telling us; keep the Control Strip way back alive.
-        visibility = bar.observe(\.isVisible, options: [.new]) { [weak self] _, change in
-            let visible = change.newValue ?? false
+        // Launched while another app is in front (a Login Item, say): only the Clawd in the Control Strip.
+        let front = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+        let first = panel.launch(front: front)
+        logPanel(from: nil, action: first, front: front, reason: "launch")
+        if first == .present {
+            SystemModal.show(bar, tray: tray)
+        } else {
+            SystemModal.registerTray(tray)
+            barVisible = false
+        }
+        if panel.settings.alwaysShow { log("panel: always shown (--always-show or AlwaysShow)") }
+        // The close box (X) hides the bar without telling us; keep the Control Strip way back alive. Stepping
+        // aside sets the panel's state before dismissing, so that "hidden" does not count as the close box.
+        visibility = bar.observe(\.isVisible, options: [.new]) { [weak self] _, _ in
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
-                    log("system modal bar \(visible ? "shown" : "hidden")")
                     guard let self else { return }
+                    // As it is now: a late notification must not undo a newer change.
+                    let visible = self.bar.isVisible
+                    log("system modal bar \(visible ? "shown" : "hidden")")
                     if !visible { SystemModal.keepTray(self.tray) }
+                    let old = self.panel.state
+                    if self.panel.barVisibility(visible) {
+                        log("panel: \(old.rawValue) -> \(self.panel.state.rawValue) (bar \(visible ? "shown" : "hidden"))")
+                    }
                     self.barVisible = visible
+                    self.updateRefreshRate()
                     self.animate()
                 }
             }
         }
         let workspace = NSWorkspace.shared.notificationCenter
+        // No polling: the system says when another app comes to the front. Never activates us.
+        workspace.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { note in
+            let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            let id = app?.bundleIdentifier, pid = app?.processIdentifier
+            MainActor.assumeIsolated {
+                guard pid != getpid() else { return }
+                self.frontSoon(id, reason: "activated")
+            }
+        }
+        // After sleep or a user switch, check again: an activation may have been missed.
+        workspace.addObserver(forName: NSWorkspace.sessionDidBecomeActiveNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { self.frontSoon(NSWorkspace.shared.frontmostApplication?.bundleIdentifier, reason: "session") }
+        }
         workspace.addObserver(forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated {
                 self.reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
@@ -506,12 +556,11 @@ final class UsageStripView: NSView {
                 MainActor.assumeIsolated {
                     self.screensAsleep = asleep
                     self.animate()
+                    if !asleep { self.frontSoon(NSWorkspace.shared.frontmostApplication?.bundleIdentifier, reason: "wake") }
                 }
             }
         }
-        timer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { _ in
-            MainActor.assumeIsolated { self.refresh() }
-        }
+        updateRefreshRate()
         if CommandLine.arguments.contains("--debug-presses") {
             DistributedNotificationCenter.default().addObserver(forName: debugPressNotification, object: nil, queue: .main) { note in
                 let name = note.object as? String
@@ -529,6 +578,13 @@ final class UsageStripView: NSView {
                     case "reopen": self.reopen()
                     default: break
                     }
+                }
+            }
+            DistributedNotificationCenter.default().addObserver(forName: debugFrontNotification, object: nil, queue: .main) { note in
+                let id = note.object as? String
+                MainActor.assumeIsolated {
+                    log("debug front: \(id ?? "?")")
+                    self.frontSoon(id, reason: "debug")
                 }
             }
             log("debug presses enabled")
@@ -622,7 +678,8 @@ final class UsageStripView: NSView {
             bar.defaultItemIdentifiers = items(wanted)
             // Found on the bar: after some of these swaps the system keeps the Control Strip (brightness,
             // volume, Siri) hidden although everything fits. Presenting the bar again, as at launch, brings it back.
-            if barVisible {
+            // Never while stepped aside or closed: that would put the panel over another app's bar.
+            if barVisible && panel.mayRepresent {
                 DispatchQueue.main.async { MainActor.assumeIsolated { SystemModal.reopen(self.bar, tray: self.tray) } }
             }
         }
@@ -809,9 +866,67 @@ final class UsageStripView: NSView {
         }
     }
 
-    @objc func reopen() { SystemModal.reopen(bar, tray: tray) }
+    /// The Clawd in the Control Strip: brings the panel back in any app, until the next app switch.
+    @objc func reopen() {
+        let old = panel.state
+        let action = panel.trayTapped()
+        logPanel(from: old, action: action, front: NSWorkspace.shared.frontmostApplication?.bundleIdentifier, reason: "tray")
+        perform(action)
+    }
+
+    /// Debounced: a burst of app switches ends in one decision, for the app that came to the front last.
+    func frontSoon(_ id: String?, reason: String) {
+        if debugLogging { log("front: \(id ?? "unknown") (\(reason))") }
+        pendingFront?.cancel()
+        let work = DispatchWorkItem { MainActor.assumeIsolated { self.applyFront(id, reason: reason) } }
+        pendingFront = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.frontDebounce, execute: work)
+    }
+
+    func applyFront(_ id: String?, reason: String) {
+        pendingFront = nil
+        let old = panel.state
+        let action = panel.frontChanged(id)
+        if action != .none || debugLogging { logPanel(from: old, action: action, front: id, reason: reason) }
+        perform(action)
+    }
+
+    /// The app's bundle id only with `--debug`; otherwise just whether it is a Claude app.
+    func logPanel(from old: PanelState?, action: PanelAction, front: String?, reason: String) {
+        let kind = front.map { panel.settings.isClaudeSurface($0) ? "claude app" : "other app" } ?? "unknown app"
+        let app = debugLogging ? "\(kind) \(front ?? "-")" : kind
+        log("panel: \(old?.rawValue ?? "start") -> \(panel.state.rawValue), \(action.rawValue) (\(app), \(reason))")
+    }
+
+    func perform(_ action: PanelAction) {
+        switch action {
+        case .none: return
+        case .present:
+            SystemModal.reopen(bar, tray: tray)
+            barVisible = true  // the observation confirms or corrects this
+        case .stepAside:
+            SystemModal.dismissBar(bar)
+            SystemModal.keepTray(tray)
+            barVisible = false
+        }
+        updateRefreshRate()
+        animate()
+    }
+
+    /// Four reads a second while the panel is up; once a second while it is not (only the Control Strip Clawd's
+    /// colour needs them then).
+    func updateRefreshRate() {
+        let interval = panel.state == .shown ? 0.25 : 1.0
+        guard timer?.timeInterval != interval else { return }
+        timer?.invalidate()
+        let next = Timer(timeInterval: interval, repeats: true) { _ in MainActor.assumeIsolated { self.refresh() } }
+        next.tolerance = interval / 5
+        RunLoop.main.add(next, forMode: .common)
+        timer = next
+    }
 
     func quit() {
+        pendingFront?.cancel()
         timer?.invalidate()
         animationTimer?.invalidate()
         animationTimer = nil
@@ -828,6 +943,18 @@ if arguments.first == "--debug-bar" {
         exit(2)
     }
     DistributedNotificationCenter.default().postNotificationName(debugBarNotification, object: arguments[1], userInfo: nil,
+                                                                 deliverImmediately: true)
+    exit(0)
+}
+
+if arguments.first == "--debug-front" {
+    let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: ".-_"))
+    guard arguments.count == 2, !arguments[1].isEmpty, arguments[1].count <= 255,
+          arguments[1].unicodeScalars.allSatisfy(allowed.contains) else {
+        FileHandle.standardError.write(Data("usage: touchbar-claude --debug-front <bundle id>\n".utf8))
+        exit(2)
+    }
+    DistributedNotificationCenter.default().postNotificationName(debugFrontNotification, object: arguments[1], userInfo: nil,
                                                                  deliverImmediately: true)
     exit(0)
 }

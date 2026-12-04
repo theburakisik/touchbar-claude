@@ -46,6 +46,10 @@ app, text rows in the terminal.
   [docs/safety.md](docs/safety.md).
 - **Works with the terminal and the Claude desktop app.** Hooks feed the Clawds in both. Usage numbers come
   from the status line in the terminal and from a small mod in the desktop app, which has no status line.
+- **Steps aside when you leave Claude.** The panel shows while Terminal, iTerm2 or the Claude desktop app
+  is in front. Switch to any other app (Chrome, say) and that app's own Touch Bar comes back; switch back
+  and the panel returns by itself. The Clawd in the Control Strip brings it up in any app with one tap.
+  Want it always on? See [Start the app](#2-start-the-app).
 - **Light.** Idle Clawds stand still with no timer; animation pauses when the bar is hidden or the screen
   sleeps, and respects Reduce Motion. About 1-3% of one core while agents work (M2).
 - **Private by design.** Nothing leaves your Mac. State files hold no prompts, commands or paths.
@@ -108,6 +112,19 @@ open build/TouchBarClaude.app
 The Touch Bar now shows a grey Clawd, dashes in the strip and the /model button. A small Clawd in the
 Control Strip brings the bar back if you close it. To start it at login, add `build/TouchBarClaude.app`
 under System Settings › General › Login Items. To quit it: `make stop`.
+
+The panel shows only while Terminal, iTerm2 or the Claude desktop app is in front; in other apps it steps
+aside and leaves the Clawd in the Control Strip. Two settings change that (quit and reopen the app after
+either):
+
+```sh
+defaults write dev.touchbar-claude AlwaysShow -bool true     # always on, in every app (the old behaviour)
+defaults write dev.touchbar-claude ShowInApps -array com.mitchellh.ghostty   # also show in these apps
+defaults delete dev.touchbar-claude AlwaysShow               # back to stepping aside
+```
+
+`open build/TouchBarClaude.app --args --always-show` does the same as `AlwaysShow` for one run. Find an
+app's bundle id with `osascript -e 'id of app "Ghostty"'`.
 
 ### 3. Put the hook somewhere stable
 
@@ -248,6 +265,7 @@ rm -rf ~/.claude/skills/touchbar-usage ~/.claude/skills/agent-strip
 # 3. Quit the app and delete its files.
 pkill -TERM -x touchbar-claude    # same as `make stop`
 rm -rf "$HOME/Library/Application Support/TouchBarClaude" "$HOME/Library/Logs/TouchBarClaude"
+defaults delete dev.touchbar-claude 2>/dev/null    # the AlwaysShow / ShowInApps settings, if set
 
 # 4. Forget its permissions.
 tccutil reset Accessibility dev.touchbar-claude
@@ -281,7 +299,9 @@ Claude desktop app ── mod API ───► mod/touchbar-usage ────�
 - As the status line it saves the documented usage fields, then runs your old status line.
 - The app reads those files four times a second and shows the session you prompted last. A permission
   wait in any session wins.
-- The bar stays up while other apps are in front through Apple's private "system modal" Touch Bar API.
+- The bar stays up while a terminal or the Claude desktop app is in front, through Apple's private
+  "system modal" Touch Bar API. When any other app comes to the front the app dismisses it (the system
+  tells it, no polling) and presents it again when a Claude app returns.
 
 More: [docs/how-it-works.md](docs/how-it-works.md) (where every number comes from, colours, layout) and
 [docs/safety.md](docs/safety.md) (every check the /model button makes).
@@ -298,6 +318,8 @@ More: [docs/how-it-works.md](docs/how-it-works.md) (where every number comes fro
   session's first response.
 - **Limit bars are for claude.ai subscribers.** With an API key, 5 HOURS and WEEK stay empty.
 - **The bar follows your last prompt,** not the window on screen.
+- **Any Terminal or iTerm2 window counts as Claude.** The panel also shows over a tab that does not run
+  Claude Code; it follows the front app, not the front tab. Other terminals need `ShowInApps`.
 - **Colours can differ between the Touch Bar and agent-strip.** Same palette and rule, no shared state.
 - **Tested on one Mac** (M2, macOS 26.6.2). iTerm2 support is written but untested.
 
@@ -445,8 +467,11 @@ Issues and pull requests are welcome.
 - Run the app with a scratch state folder to test without touching your real sessions:
   `TOUCHBAR_CLAUDE_STATE_DIR="$(mktemp -d)" .build/release/touchbar-claude`.
 - `--debug-presses` is for testing only. An app started with it accepts `touchbar-claude --debug-press model`
-  (and `--debug-bar`) from any process of yours, so it can press /model without a tap. Never start the app
-  with it for daily use; `make app` and the Login Item do not.
+  (and `--debug-bar`, and `--debug-front <bundle id>`, which acts as if that app came to the front) from any
+  process of yours, so it can press /model without a tap. Never start the app with it for daily use;
+  `make app` and the Login Item do not.
+- `--debug` logs every app activation with its bundle id and each decision. Without it the log shows only
+  the panel's changes (`panel: shown -> stepped-aside, step-aside (other app, activated)`).
 
 ## License
 

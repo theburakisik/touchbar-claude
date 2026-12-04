@@ -81,6 +81,29 @@ Hook events: <https://code.claude.com/docs/en/hooks>.
   sleep or Reduce Motion is on. Measured CPU on an M2: about 0.6% idle, 1.4% with the main agent
   working, 3% with 8 sub-agents.
 
+## When the panel shows
+
+The panel belongs to the apps Claude Code runs in: Terminal, iTerm2 and the Claude desktop app (plus any
+bundle id in the `ShowInApps` default). The app listens for `NSWorkspace.didActivateApplicationNotification`
+(no polling) and checks the front app once at launch, after wake and after a user switch. Decisions wait
+0.12 s and use the last app of a burst. The decision itself is a pure function
+(`panelAction` and `PanelPresence` in `TouchBarClaudeCore`, unit tested):
+
+| State | A Claude app comes to the front | Another app comes to the front |
+| --- | --- | --- |
+| shown | nothing | step aside: dismiss the bar, keep the Clawd in the Control Strip |
+| stepped aside | present the bar again | nothing |
+| closed (close box) | present the bar again | step aside |
+
+Our own app or an unknown front app changes nothing. Tapping the Clawd in the Control Strip presents the
+bar in any app (state: shown) until the next switch. The bar's visibility is observed: "hidden" while shown
+means the close box (state: closed); after stepping aside the state is already set, so the same "hidden" is
+not taken for the close box. When the number of sub-agents changes the layout, the app presents the bar
+again (otherwise the system can leave the Control Strip hidden); it never does that while stepped aside or
+closed. While the panel is not shown the animation timer stops and the state files are read once
+a second (only the Control Strip Clawd's colour needs them). `AlwaysShow` (or `--always-show`) turns all of
+this off: the bar stays up in every app as before.
+
 ## The /model button
 
 See [safety.md](safety.md) for every check a press goes through. In short: in Terminal (or iTerm2) it
@@ -95,4 +118,5 @@ keeps the bar all the time, which needs the private "system modal" Touch Bar API
 (`+[NSTouchBar presentSystemModalTouchBar:systemTrayItemIdentifier:]` and friends, and
 `DFRElementSetControlStripPresenceForIdentifier` from the private DFRFoundation framework). Each call is
 looked up at runtime and becomes a no-op if it is missing, so a macOS update can make the bar disappear
-but should not crash the app. The Clawd in the Control Strip brings the bar back after you close it.
+but should not crash the app. The Clawd in the Control Strip brings the bar back after you close it or
+while it steps aside for another app.

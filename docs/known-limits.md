@@ -2,8 +2,8 @@
 
 ## Platform
 
-- **Private API.** Keeping the Touch Bar while another app is in front needs Apple's private "system
-  modal" Touch Bar API. Apple does not document it and can change or remove it in any macOS update. The
+- **Private API.** Keeping the Touch Bar while a terminal or the Claude desktop app is in front (our app
+  never is) needs Apple's private "system modal" Touch Bar API. Apple does not document it and can change or remove it in any macOS update. The
   app looks every private call up at runtime and skips it when missing, so the likely failure is "no
   bar", not a crash. For the same reason the app can never be on the Mac App Store.
 - **Touch Bar only.** The app needs a MacBook Pro with a Touch Bar. On any other Mac use
@@ -37,6 +37,20 @@
 - **The bar follows your last prompt,** not the window on screen. The app cannot see which terminal tab
   or desktop conversation you are looking at.
 
+## When the panel shows
+
+- **It follows the front app, not the front tab.** Any Terminal or iTerm2 window shows the panel, also a
+  tab that does not run Claude Code. Following the tab would need polling (switching tabs inside a
+  terminal sends no notification) and an AppleScript query with the Automation permission on every check;
+  the app-level rule needs neither and cannot flicker while you type.
+- **Only three apps by default:** Terminal, iTerm2 and the Claude desktop app. Claude Code in another
+  terminal or an editor (Ghostty, Warp, VS Code, ...) needs `defaults write dev.touchbar-claude ShowInApps
+  -array <bundle id>`; otherwise the panel steps aside there and only the Clawd in the Control Strip stays.
+- **The close box hides it until the next switch.** After X the panel stays hidden while that app stays in
+  front; the next time a Claude app comes to the front (or the Mac wakes) it returns. Tapping the Clawd in
+  the Control Strip shows it in any app until the next app switch.
+- **Short delay.** The decision waits 0.12 s after an app switch, so a burst of switches ends in one change.
+
 ## /model button
 
 - The terminal path needs Accessibility and Automation, an idle session and the hooks installed. iTerm2 has
@@ -60,5 +74,7 @@ places.
 ## Not verified on the device
 
 - Reduce Motion on the real Touch Bar (unit tested only).
+- Stepping aside and coming back on a real app switch made by hand. The dismiss and present path was
+  tested on the device with simulated switches (`--debug-front`); the decisions are unit tested.
 - Tapping the bar's own close box and bringing the bar back from the Control Strip by hand (the close box
   cannot be tapped programmatically; minimize and dismiss were tested).
