@@ -327,6 +327,10 @@ Full list: [docs/known-limits.md](docs/known-limits.md).
 
 ## Troubleshooting
 
+**The panel is gone after a restart.** The app does not add itself to Login Items. Start it with
+`open build/TouchBarClaude.app`, then add it under System Settings › General › Login Items › Open at Login
+so it comes back by itself.
+
 **The Touch Bar is black in screenshots or looks off.** The Touch Bar dims after about a minute without
 keyboard or trackpad input; touch a key.
 
