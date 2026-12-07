@@ -52,6 +52,16 @@ claude --plugin-dir /path/to/touchbar-claude/mod/agent-strip
 
 A conversation that is already open picks it up after `/reload-plugins`.
 
+On Windows (PowerShell; **not yet tested on Windows**):
+
+```powershell
+git clone https://github.com/theburakisik/touchbar-claude
+New-Item -ItemType Directory -Force "$HOME\.claude\skills" | Out-Null
+Copy-Item -Recurse touchbar-claude\mod\agent-strip "$HOME\.claude\skills\"
+```
+
+Without `grep` on the PATH the strip shows the first line of your prompt in place of the conversation's title.
+
 ## Remove
 
 ```sh

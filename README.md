@@ -15,6 +15,20 @@ app, text rows in the terminal.
 
 ![agent-strip above the chatbox in the Claude desktop app](docs/images/strip-team.png)
 
+## Windows
+
+The Touch Bar app is for MacBook Pro only. On Windows you can install **agent-strip**, the strip above the
+chatbox. It is a folder you copy, not a package: there is nothing to find in npm, winget or a plugin store.
+**Not yet tested on Windows.**
+
+```powershell
+git clone https://github.com/theburakisik/touchbar-claude
+New-Item -ItemType Directory -Force "$HOME\.claude\skills" | Out-Null
+Copy-Item -Recurse touchbar-claude\mod\agent-strip "$HOME\.claude\skills\"
+```
+
+Then start a new conversation (or run `/reload-plugins`).
+
 ## Contents
 
 - [Features](#features)
@@ -403,6 +417,10 @@ Instructions for an agent (such as Claude Code) asked to install this project fo
   only the hook entries and the status line command.
 - Do not approve macOS permission prompts for the human; tell them what each one is for (see
   [Permissions](#permissions)).
+
+**Step 0: which system?** On Windows, do not stop at "this is a macOS project": install only agent-strip with
+the commands under [Windows](#windows), and tell the human it is not yet tested there. The steps below are for
+macOS.
 
 **Step 1: does this Mac have a Touch Bar?**
 

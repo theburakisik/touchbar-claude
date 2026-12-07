@@ -347,7 +347,7 @@ const ACTIONS: [RegExp, string][] = [
 ]
 
 export const describe = (tool: string, input: Record<string, unknown>) => {
-  const file = String(input.file_path ?? '').split('/').pop()
+  const file = String(input.file_path ?? '').split(/[\\/]/).pop()
   if (tool === 'Read') return `reading ${file}`
   if (tool === 'Edit' || tool === 'Write') return `writing ${file}`
 
