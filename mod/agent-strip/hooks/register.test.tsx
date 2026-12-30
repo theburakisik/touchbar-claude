@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 import type { TestBody } from 'claude-code/testing'
 
-import { assign, clawd, colour, fiveHour, gauge, parts, PERIOD, PIES, ROUTINE, sentence, tone } from './register'
+import { assign, CELLS, clawd, colour, fiveHour, gauge, parts, PERIOD, PIES, ROUTINE, sentence, termFrame, tone } from './register'
 
 const STRIP = (surface: 'desktop' | 'terminal', maxRows = 4, bodyColumns = 80) =>
   ({
@@ -99,8 +99,8 @@ test('desktop strip: a Clawd per agent, labelled lines with the new hierarchy', 
   expect(all).toContain('Refactor auth module')
   expect(all).toContain('Write tests')
   expect(all).toContain('Review the diff')
-  expect(all).toContain('Orchestrator · Haiku 4.5 · parent: this chat · working')
-  expect(all).toContain('Sub-agent · Haiku 4.5 · parent: Write tests · working')
+  expect(all).toContain('Orchestrator · general-purpose · Haiku 4.5 · parent: this chat · working')
+  expect(all).toContain('Sub-agent · general-purpose · Haiku 4.5 · parent: Write tests · working')
   expect(all).toContain('Sonnet 5.5')
   expect(all).toContain('Haiku 4.5')
   expect(all).toContain('parent: Write tests')
@@ -178,7 +178,7 @@ test('desktop strip: one line, caption and glyph, at the right end of the main t
   await strip.unmount()
 })
 
-test('terminal strip: coloured dots instead of pictures, one row per sub-agent, the 5-hour caption and glyph on the right', async ($, on) => {
+test('terminal strip without room for pictures: coloured dots, one row per sub-agent, the 5-hour caption and glyph on the right', async ($, on) => {
   engine(
     on,
     [agent('a', 'write tests'), agent('b', 'update docs', undefined, 'waiting')],
@@ -186,7 +186,7 @@ test('terminal strip: coloured dots instead of pictures, one row per sub-agent, 
   )
   await $.session.start({ cwd: '/w', surface: 'terminal', isInteractive: true })
 
-  const strip = await $.ui.mount(STRIP('terminal', 6, 120))
+  const strip = await $.ui.mount(STRIP('terminal', 4, 120))
   expect((await strip.findAll({ type: 'Svg' })).length).toBe(0)
   const dots = (await strip.findAll({ type: 'Text' })).filter(t => t.text === '●' || t.text === '○')
   // Main coral (the theme's own), the running sub-agent in its colour, the waiting one hollow and quiet.
@@ -209,7 +209,7 @@ test('terminal strip: coloured dots instead of pictures, one row per sub-agent, 
   await strip.unmount()
 
   // A narrow terminal (under 100 columns) drops the words and keeps the percent and the glyph.
-  const narrow = await $.ui.mount(STRIP('terminal', 6, 80))
+  const narrow = await $.ui.mount(STRIP('terminal', 4, 80))
   expect((await narrow.findAll({ type: 'Box' })).find(b => b.props.flexShrink === 0)?.text).toBe('42% ◑')
   expect((await texts(narrow)).join('\n')).not.toContain('5h limit')
   await narrow.unmount()
@@ -227,7 +227,7 @@ test('an agent waiting on its own background work asks nothing; a real permissio
   on('classic.PermissionRequest', async (_, e) => {
     expect(e.agent_id).toBe('a')
     during = await colours(/^awaiting approval$/)
-    other = await colours(/^Sub-agent · Haiku 4\.5 · parent: this chat · waiting$/)
+    other = await colours(/^Sub-agent · general-purpose · Haiku 4\.5 · parent: this chat · waiting$/)
     return { decision: { behavior: 'allow' as const } }
   })
   on('tool.run', () => ({ result: 'ok' }))
@@ -236,7 +236,7 @@ test('an agent waiting on its own background work asks nothing; a real permissio
   colours = async text => (await strip.findAll({ type: 'Text', text })).map(t => t.props.color)
 
   // 1. Background work: a quiet "waiting", no yellow, no "approval"; its Clawd grey and still.
-  expect(await colours(/^Sub-agent · Haiku 4\.5 · parent: this chat · waiting$/)).toHaveLength(1)
+  expect(await colours(/^Sub-agent · general-purpose · Haiku 4\.5 · parent: this chat · waiting$/)).toHaveLength(1)
   expect(await colours(/^waiting$/)).toEqual(['inactive'])
   expect((await texts(strip)).join('\n')).not.toContain('approval')
   const still = String((await strip.findAll({ type: 'Svg' }))[2]?.props.source)
@@ -249,17 +249,18 @@ test('an agent waiting on its own background work asks nothing; a real permissio
   expect(during).toEqual(['warning'])
   expect(other).toHaveLength(1)
   expect((await texts(strip)).join('\n')).not.toContain('approval')
-  expect(await colours(/^Sub-agent · Haiku 4\.5 · parent: this chat · running a command$/)).toHaveLength(1)
+  expect(await colours(/^Sub-agent · general-purpose · Haiku 4\.5 · parent: this chat · running a command$/)).toHaveLength(1)
   await strip.unmount()
 })
 
-test('terminal strip folds five sub-agents into one row of dots', async ($, on) => {
+test('terminal strip folds five sub-agents into one row of small Clawds', async ($, on) => {
   engine(on, ['a', 'b', 'c', 'd', 'e'].map(id => agent(id, `task ${id}`)))
   await $.session.start({ cwd: '/w', surface: 'terminal', isInteractive: true })
 
   const strip = await $.ui.mount(STRIP('terminal', 10))
   const all = (await texts(strip)).join('\n')
   expect(all).toContain('5 sub-agents, 5 running')
+  expect((await strip.findAll({ type: 'Raster' })).length).toBe(6)
   expect(all).toContain('Task a · Task b · Task c · Task d · Task e')
   // No 5-hour figures: no glyph rather than a made-up one.
   expect(all).not.toMatch(/[◔◑◕]/)
@@ -340,4 +341,32 @@ test('six sub-agents on desktop become one row of small Clawds, none dropped', a
   expect(all).toContain('6 sub-agents, 6 running')
   expect(all).toContain('Task a · Task b')
   await strip.unmount()
+})
+
+test('terminal strip draws a Clawd of block characters per agent, grey and still when idle', async ($, on) => {
+  engine(on, [agent('a', 'write tests'), agent('b', 'update docs', undefined, 'waiting')])
+  await $.session.start({ cwd: '/w', surface: 'terminal', isInteractive: true })
+
+  const strip = await $.ui.mount(STRIP('terminal', 7, 120))
+  const pictures = await strip.findAll({ type: 'Raster' })
+  expect(pictures.map(p => [p.props.columns, p.props.rows])).toEqual([
+    [11, 3],
+    [7, 2],
+    [7, 2],
+  ])
+  // The foreground of each picture's cells: coral, the first sub-agent colour, grey.
+  const ink = pictures.map(p => new Uint32Array(Uint8Array.from(atob(String(p.props.cells)), c => c.charCodeAt(0)).buffer)[1])
+  expect(ink).toEqual([0xd77757, 0x8e7cf0, 0x8f8a83])
+  expect((await texts(strip)).join('\n')).toContain('Sub-agent · general-purpose · Haiku 4.5 · working')
+  await strip.unmount()
+})
+
+test('every terminal Clawd frame fills its box exactly', () => {
+  for (const size of ['big', 'small'] as const)
+    for (let at = 0; at < 12; at += 0.05) {
+      const lines = termFrame(size, at)
+      expect(lines.length).toBe(CELLS[size].rows)
+      for (const line of lines) expect([...line].length).toBe(CELLS[size].columns)
+    }
+  expect(termFrame('big')).toEqual(termFrame('big', 0))
 })

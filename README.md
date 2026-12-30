@@ -11,7 +11,7 @@ agent, your model and effort, context use, 5-hour and weekly limits, the project
 
 No Touch Bar? The project also ships [**agent-strip**](mod/agent-strip/README.md), a Claude Code mod that
 shows the same agents above the chatbox on any Mac: an animated pixel Clawd per agent in the Claude desktop
-app, text rows in the terminal.
+app and, in block characters, in the terminal.
 
 ![agent-strip above the chatbox in the Claude desktop app](docs/images/strip-team.png)
 
@@ -19,7 +19,7 @@ app, text rows in the terminal.
 
 The Touch Bar app is for MacBook Pro only. On Windows you can install **agent-strip**, the strip above the
 chatbox. It is a folder you copy, not a package: there is nothing to find in npm, winget or a plugin store.
-**Not yet tested on Windows.**
+Tested in the terminal on Windows 11; not yet in the Windows desktop app.
 
 ```powershell
 git clone https://github.com/theburakisik/touchbar-claude

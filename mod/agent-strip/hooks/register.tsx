@@ -323,6 +323,97 @@ export const clawd = (fill: string, cheek: string, phase?: number) =>
 export const phaseOf = (now: number, since: number, slot: number) =>
   ((((now - since) / 1000 + slot * 2.7) % PERIOD) + PERIOD) % PERIOD
 
+// The terminal's Clawd: block characters in a fixed box of cells, since a terminal draws no SVG. The big one
+// (main agent) is 9 cells by 3, the small one (sub-agents) 5 by 2; one spare column each side to sway into.
+type Size = 'big' | 'small'
+type TermPose = 'rest' | 'blink' | 'left' | 'right' | 'up' | 'upL' | 'upR' | 'stepA' | 'stepB' | 'crouch'
+const TERM: Record<Size, Record<TermPose, string[]>> = {
+  big: {
+    rest: [' ▐▛███▜▌ ', '▝▜█████▛▘', '  ▘▘ ▝▝  '],
+    blink: [' ▐█████▌ ', '▝▜█████▛▘', '  ▘▘ ▝▝  '],
+    left: [' ▐▟███▟▌ ', '▝▜█████▛▘', '  ▘▘ ▝▝  '],
+    right: [' ▐▙███▙▌ ', '▝▜█████▛▘', '  ▘▘ ▝▝  '],
+    up: ['▗▟▛███▜▙▖', ' ▜█████▛ ', '  ▘▘ ▝▝  '],
+    upL: ['▗▟▛███▜▌ ', ' ▜█████▛▘', '  ▘▘ ▝▝  '],
+    upR: [' ▐▛███▜▙▖', '▝▜█████▛ ', '  ▘▘ ▝▝  '],
+    stepA: [' ▐▛███▜▌ ', '▝▜█████▛▘', '  ▘  ▝   '],
+    stepB: [' ▐▛███▜▌ ', '▝▜█████▛▘', '   ▘  ▝  '],
+    crouch: ['         ', ' ▐▛███▜▌ ', '▝▜█████▛▘'],
+  },
+  small: {
+    rest: ['▗▛█▜▖', ' ▛▀▜ '],
+    blink: ['▗███▖', ' ▛▀▜ '],
+    left: ['▗▟█▟▖', ' ▛▀▜ '],
+    right: ['▗▙█▙▖', ' ▛▀▜ '],
+    up: ['▝▛█▜▘', ' ▛▀▜ '],
+    upL: ['▝▛█▜▖', ' ▛▀▜ '],
+    upR: ['▗▛█▜▘', ' ▛▀▜ '],
+    stepA: ['▗▛█▜▖', ' ▛▀▀ '],
+    stepB: ['▗▛█▜▖', ' ▀▀▜ '],
+    crouch: ['     ', '▗▛█▜▖'],
+  },
+}
+export const CELLS = { big: { columns: 11, rows: 3 }, small: { columns: 7, rows: 2 } }
+
+// Pose, sideways step (-1, 0, 1) and seconds; starts and ends standing in the middle.
+const TERM_ROUTINE: [TermPose, number, number][] = [
+  ['rest', 0, 0.9],
+  ['blink', 0, 0.15],
+  ['left', 0, 0.45],
+  ['right', 0, 0.45],
+  ...Array.from({ length: 3 }, (): [TermPose, number, number][] => [
+    ['upL', -1, 0.3],
+    ['crouch', 0, 0.15],
+    ['upR', 1, 0.3],
+    ['crouch', 0, 0.15],
+  ]).flat(),
+  ['stepA', -1, 0.3],
+  ['stepB', 0, 0.3],
+  ['stepA', 1, 0.3],
+  ['stepB', 0, 0.3],
+  ['crouch', 0, 0.3],
+  ['up', 0, 0.45],
+  ['crouch', 0, 0.15],
+  ['up', 0, 0.45],
+  ['rest', 0, 0.6],
+]
+const TERM_PERIOD = TERM_ROUTINE.reduce((sum, [, , s]) => sum + s, 0)
+
+// The lines of the box at a moment (seconds); without one Clawd stands still.
+export const termFrame = (size: Size, at?: number) => {
+  let left = at === undefined ? 0 : ((at % TERM_PERIOD) + TERM_PERIOD) % TERM_PERIOD
+  const step = TERM_ROUTINE.find(([, , s]) => (left -= s) < 0) ?? TERM_ROUTINE[0]!
+  const [pose, x] = step
+
+  return TERM[size][pose].map(line => ' '.repeat(1 + x) + line + ' '.repeat(1 - x))
+}
+
+// RasterProps.cells: [code point, foreground, background] per cell; bit 24 is the terminal's own colour.
+export const cellsOf = (lines: string[], fill: string) => {
+  const colour = parseInt(fill.slice(1), 16)
+  const words = Uint32Array.from([...lines.join('')].flatMap(c => [c.codePointAt(0)!, colour, 0x01000000]))
+
+  return btoa(String.fromCharCode(...new Uint8Array(words.buffer)))
+}
+
+// The moving Clawds of the strip as last drawn; the timer repaints them in place, without a redraw.
+type Sprite = { key: string; size: Size; fill: string; since: number; slot: number; last: string }
+let stage: { requestId: string; sprites: Sprite[] } | undefined
+const spriteCells = (s: Omit<Sprite, 'last'>, now: number) =>
+  cellsOf(termFrame(s.size, (now - s.since) / 1000 + s.slot * 1.7), s.fill)
+
+async function animate($: EngineInterface) {
+  const now = stage?.sprites.length ? await $.clock.now() : 0
+  const shown = stage
+  if (!shown) return
+  for (const s of shown.sprites) {
+    const cells = spriteCells(s, now)
+    if (cells === s.last) continue
+    s.last = cells
+    await $.ui.blit({ requestId: shown.requestId, key: s.key, cells })
+  }
+}
+
 const OPEN = ['pending', 'running', 'waiting', 'idle']
 // `waiting` is no permission ask: the agent waits on its own background work, on a plan's approval (a
 // teammate's, which its lead gives) or on its sub-agent. "awaiting approval" shows only while the engine has a
@@ -427,6 +518,7 @@ async function loadLimit($: EngineInterface) {
 }
 
 let isTicking = false
+let isTerminal = false
 let mainSince = 0
 
 async function loadAgents($: EngineInterface) {
@@ -463,6 +555,7 @@ async function settle($: EngineInterface, key: string, tool?: string) {
 
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
+    isTerminal = e.surface === 'terminal'
     const result = await next(e)
     await loadAgents($)
     await loadJob($)
@@ -507,11 +600,13 @@ export const register: Register = on => {
   })
 
   on('turn.start', async ($, e, next) => {
-    // The timers are set once, on the first turn: agents every 2 s, the 5-hour limit once a minute.
+    // The timers are set once, on the first turn: agents every 2 s, the 5-hour limit once a minute, the
+    // terminal's Clawds at 150 ms (nothing is sent while they stand still).
     if (!isTicking) {
       isTicking = true
       $.clock.every(2000, () => loadAgents($))
       $.clock.every(60_000, () => loadLimit($))
+      if (isTerminal) $.clock.every(150, () => animate($))
     }
     await loadJob($)
     // The main Clawd starts every job from the top of the routine: waking up and looking around.
@@ -538,6 +633,7 @@ export const register: Register = on => {
 
   // A narrow strip above the prompt: the job, each agent, and what it is doing right now.
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
+    if (e.surface === 'terminal') stage = undefined
     if (e.props.hasSurvey) return next(e)
     const ui = $.ui.resolve(e)
     const Svg = PICTURES.includes(e.surface) && 'Svg' in ui ? ui.Svg : undefined
@@ -654,6 +750,7 @@ export const register: Register = on => {
     ]
     const subRuns = ({ a, depth, boss, isLead }: Line, isShort: boolean): Run[] => [
       { text: isLead ? 'Orchestrator' : 'Sub-agent', tone: 'role' },
+      ...(a.type ? [{ text: a.type }] : []),
       { text: modelName(a.model) },
       // The terminal's indent already says a top-level sub-agent belongs to this chat.
       ...(isShort && depth === 1 ? [] : [{ text: `parent: ${boss}` }]),
@@ -665,8 +762,76 @@ export const register: Register = on => {
       <Text dimColor>{lines.map(l => sentence(l.a.name)).join(' · ')}</Text>,
     ]
 
+    const Raster = e.surface === 'terminal' && e.props.bodyColumns >= 50 && 'Raster' in ui ? ui.Raster : undefined
+    const count = lines.length
+    // Pictures only where they fit: the big Clawd is 3 rows, a small one 2, the folded team 2 and a line of names.
+    const isTeam = count >= 5
+    const isFull = !isTeam && 3 + 2 * count <= e.props.maxRows
+    if (Raster && (isTeam ? 6 : 3 + count) <= e.props.maxRows) {
+      const sprites: Sprite[] = []
+      const picture = (key: string, size: Size, a: Agent | undefined, isActive: boolean) => {
+        const { fill } = look(a, isActive)
+        const { slot, since } = (a && slots[a.id]) ?? { slot: 0, since: a ? clock : mainSince }
+        const sprite = { key, size, fill, since, slot }
+        const cells = isActive ? spriteCells(sprite, clock) : cellsOf(termFrame(size), fill)
+        if (isActive) sprites.push({ ...sprite, last: cells })
+
+        return (
+          <Box flexShrink={0}>
+            <Raster key={key} {...CELLS[size]} cells={cells} />
+          </Box>
+        )
+      }
+      const beside = (key: string, art: JSX.Element, head: JSX.Element, info: Run[], indent: number) => (
+        <Box key={key} flexDirection="row" gap={1} paddingLeft={indent}>
+          {art}
+          <Box flexDirection="column" flexGrow={1} flexShrink={1} minWidth={0}>
+            {head}
+            {details(info)}
+          </Box>
+        </Box>
+      )
+      const tree = (
+        <Box flexDirection="column">
+          {beside('main', picture('clawd-main', 'big', undefined, isMainActive), headline(name), mainRuns, 0)}
+          {isTeam ? (
+            <Box key="team" flexDirection="column" paddingLeft={2}>
+              <Box flexDirection="row" height={2} overflow="hidden">
+                {lines
+                  .slice(0, Math.floor((e.props.bodyColumns - 2) / CELLS.small.columns))
+                  .map(({ a }) => picture(`clawd-${a.id}`, 'small', a, a.status === 'running'))}
+              </Box>
+              <Text wrap="truncate-end" maxLines={1}>
+                {summary()}
+              </Text>
+            </Box>
+          ) : (
+            lines.map(line => {
+              const { a, depth } = line
+              const isActive = a.status === 'running'
+              if (isFull) {
+                const art = picture(`clawd-${a.id}`, 'small', a, isActive)
+                return beside(a.id, art, title(sentence(a.name)), subRuns(line, true), depth * 2)
+              }
+
+              return (
+                <Box key={a.id} flexDirection="row" gap={1} paddingLeft={depth * 2}>
+                  {dot(a, isActive)}
+                  <Box flexShrink={1}>{title(sentence(a.name))}</Box>
+                  <Box flexShrink={1}>{details(subRuns(line, true))}</Box>
+                </Box>
+              )
+            })
+          )}
+        </Box>
+      )
+      if (!e.props.isCollapsed) stage = { requestId: e.requestId, sprites }
+
+      return tree
+    }
+
     if (!Svg) {
-      // Terminal: no pictures, few rows. The main agent takes two rows, the 5-hour caption and glyph at the right of the
+      // Terminal without room for pictures: few rows. The main agent takes two rows, the 5-hour caption and glyph at the right of the
       // first; each sub-agent one row; five or more (or too little room) fold into one row of dots.
       const main = (
         <Box key="main" flexDirection="row" gap={1}>

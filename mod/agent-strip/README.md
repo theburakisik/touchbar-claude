@@ -1,7 +1,7 @@
 # agent-strip
 
 A Claude Code mod that adds a narrow strip above the prompt: the conversation's job, then one row per
-agent (the main agent and each sub-agent) with its role, model and what it is doing right now. Each agent
+agent (the main agent and each sub-agent) with its role, type, model and what it is doing right now. Each agent
 has its own colour. A row says "awaiting approval" in yellow only while Claude Code has a permission prompt
 open for that agent; an agent that only waits for its own background work says "waiting", in grey.
 
@@ -18,8 +18,8 @@ and the sub-agents' jobs on one line.
 | Where | What you see | Status |
 | --- | --- | --- |
 | Claude desktop app | An animated pixel Clawd per agent, plus the text rows | Verified |
-| Claude Code in a terminal | The text rows (the animated Clawd is drawn with an SVG, which only the desktop app shows) | Verified |
-| Claude Code in a terminal | A coloured text glyph in place of the Clawd | Added, not yet verified in a real terminal |
+| Claude Code in a terminal | An animated Clawd of block characters per agent (▐▛███▜▌), plus the text rows | Verified on Windows 11, Claude Code 2.1.358 |
+| Claude Code in a terminal with little room | A coloured dot in place of the Clawd (fewer rows than the pictures need, or under 50 columns) | Covered by the tests only |
 | Both | How much of the 5-hour limit is used, as one line at the right end of the main agent's title row: a small quiet caption and a glyph that fills with use ("5h limit · 42% ◑", glyphs ○ ◔ ◑ ◕ ●). The glyph takes the theme's quiet colour, amber from 70% used and red from 90%. In a terminal under 100 columns only the percent and the glyph stay. The percent is the used share, rounded; hidden when there are no figures or the window has ended | Added, not yet verified in the real apps |
 
 ![The 5-hour caption and its glyph at 5%, 25%, 50%, 75% and 95% used, on the dark and the light theme](../../docs/images/strip-limit-visual.png)
@@ -52,7 +52,7 @@ claude --plugin-dir /path/to/touchbar-claude/mod/agent-strip
 
 A conversation that is already open picks it up after `/reload-plugins`.
 
-On Windows (PowerShell; **not yet tested on Windows**):
+On Windows (PowerShell; the terminal strip is tested on Windows 11, the desktop app there is not):
 
 ```powershell
 git clone https://github.com/theburakisik/touchbar-claude
