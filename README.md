@@ -457,8 +457,8 @@ claude plugin test mod/agent-strip     # optional
 Then tell the human: new conversations load it; an open one needs `/reload-plugins`. What they get:
 
 - Claude desktop app: an animated pixel Clawd per agent plus the text rows (verified).
-- Claude Code in a terminal: the text rows (verified); a coloured text glyph in place of the Clawd was
-  added but is **not yet verified** in a real terminal.
+- Claude Code in a terminal: an animated Clawd of block characters per agent plus the text rows (verified on
+  Windows 11); where there is little room, a coloured dot in place of the Clawd (covered by the tests only).
 - The 5-hour usage at the right end of the main agent's title row, one line on both surfaces: a small caption and
   a glyph that fills with use ("5h limit · 42% ◑"), is added and **not yet verified** in the real apps.
 
